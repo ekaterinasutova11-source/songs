@@ -7,6 +7,11 @@
 // Музыка остаётся на родном аудиоплеере браузера: при сворачивании приложения
 // её воспроизведение не зависит от работы AudioContext метронома.
 
+export function metronomeGain(value) {
+  const volume=Math.max(0,Math.min(1,Number(value)||0));
+  return volume <= .5 ? volume : .5 + (volume-.5)*5;
+}
+
 export class Metronome {
   constructor(audio) {
     this.audio = audio;
@@ -25,8 +30,18 @@ export class Metronome {
     this.visualTimers = new Set();
     this.source = null;
     this.previousAudioTime = null;
+    this.waiting = false;
+    audio?.addEventListener('waiting', () => { this.waiting = true; });
+    for (const ev of ['playing','seeked','emptied']) audio?.addEventListener(ev, () => { this.waiting = false; });
     for (const ev of ['seeking', 'seeked', 'play', 'pause', 'waiting', 'playing', 'ended', 'emptied', 'ratechange']) audio?.addEventListener(ev, () => this.reset());
-    audio?.addEventListener('play', () => this.ctx?.resume());
+    this.recover = () => {
+      if (!this.on || !this.ctx || globalThis.document?.visibilityState === 'hidden') return;
+      this.reset();
+      try { this.ctx.resume()?.catch?.(() => {}); } catch {}
+    };
+    audio?.addEventListener('play', this.recover);
+    audio?.addEventListener('playing', this.recover);
+    globalThis.document?.addEventListener('visibilitychange', this.recover);
   }
 
   reset() {
@@ -119,8 +134,8 @@ export class Metronome {
   }
 
   setVolume(v) {
-    this.volume = v;
-    if (this.gain) this.gain.gain.value = v;
+    this.volume = Math.max(0,Math.min(1,Number(v)||0));
+    if (this.gain) this.gain.gain.value = metronomeGain(this.volume);
   }
 
   // Вызывать из обработчика нажатия: браузеры разрешают звук только после действия пользователя.
@@ -129,12 +144,18 @@ export class Metronome {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new Ctx({ latencyHint: 'interactive' });
       this.gain = this.ctx.createGain();
-      this.gain.gain.value = this.volume;
-      this.gain.connect(this.ctx.destination);
+      this.gain.gain.value = metronomeGain(this.volume);
+      if(this.ctx.createDynamicsCompressor){
+        const limiter=this.ctx.createDynamicsCompressor();
+        limiter.threshold.value=-3;limiter.knee.value=3;limiter.ratio.value=20;
+        limiter.attack.value=.002;limiter.release.value=.06;
+        this.gain.connect(limiter);limiter.connect(this.ctx.destination);
+      }else this.gain.connect(this.ctx.destination);
       // Never route the music through this context: mobile browsers may suspend
       // Web Audio in the background even while native media can keep playing.
     }
-    this.ctx.resume();
+    this.ctx.onstatechange = () => { if (this.ctx.state === 'running') this.reset(); };
+    try { this.ctx.resume()?.catch?.(() => {}); } catch {}
     this.on = true;
     this.reset();
     clearInterval(this.timer);
@@ -147,10 +168,10 @@ export class Metronome {
     this.reset();
   }
 
-  click(when) {
+  click(when, accent=false) {
     const osc = this.ctx.createOscillator();
     const env = this.ctx.createGain();
-    osc.frequency.value = 1300;
+    osc.frequency.value = accent ? 1800 : 1300;
     env.gain.setValueAtTime(0, when);
     env.gain.linearRampToValueAtTime(1, when + 0.001);
     env.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
@@ -183,7 +204,7 @@ export class Metronome {
 
   schedule() {
     const a = this.audio;
-    if (!this.on || !this.bpm || a.paused || a.seeking || a.readyState < 3 || !this.ctx || this.ctx.state !== 'running') return;
+    if (!this.on || !this.bpm || this.waiting || a.paused || a.seeking || a.readyState < 3 || !this.ctx || this.ctx.state !== 'running') return;
     const rate = a.playbackRate || 1;
     const now = a.currentTime;
     // Зацикливание записи не во всех браузерах вызывает seeking.
@@ -240,7 +261,13 @@ const DRUM_VOICES = {
 };
 
 export class StandaloneMetronome extends Metronome {
-  constructor() { super(null); this.pattern = 'click'; this.noise = null; this.setTempo(120); }
+  constructor() { super(null); this.pattern = 'click'; this.noise = null; this.accent=true; this.setTempo(120); }
+
+  setAccent(value) {
+    if(typeof value!=='boolean')throw new TypeError('Акцент должен быть включён или выключен');
+    this.accent=value;this.reset();
+    if(this.ctx)this.lastScheduled=this.ctx.currentTime;
+  }
 
   setPattern(pattern) {
     if (!Object.hasOwn(DRUM_PATTERNS, pattern)) throw new RangeError('Неизвестный ритм');
@@ -314,11 +341,11 @@ export class StandaloneMetronome extends Metronome {
       const t = this.offset + k * step;
       if (t > now + 0.12) break;
       const beat = this.beatState(Math.floor(k / subdivisions));
-      if (this.pattern === 'click' && beat.audible) this.click(t);
+      if (this.pattern === 'click' && beat.audible) this.click(t,this.accent&&beat.slot===0);
       else if (this.pattern !== 'click' && beat.audible) {
         const position = k % pattern.steps;
         for (const voice of Object.keys(DRUM_VOICES)) {
-          if (pattern[voice]?.includes(position)) this.drum(voice, t, (position % subdivisions ? 0.65 : 1) * (pattern.levels?.[voice] ?? 1));
+          if (pattern[voice]?.includes(position)) this.drum(voice, t, (position % subdivisions ? 0.65 : 1) * (pattern.levels?.[voice] ?? 1) * (this.accent&&beat.slot===0&&k%subdivisions===0?1.15:1));
         }
       }
       this.lastScheduled = t;

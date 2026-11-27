@@ -146,6 +146,12 @@ void main() {
     await tester.tap(find.text('Добавить'));
     await tester.pumpAndSettle();
     expect(created, isTrue);
+    await tester.scrollUntilVisible(
+      find.text('Новая ученица'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Новая ученица'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.ensureVisible(find.text('Новая ученица'));

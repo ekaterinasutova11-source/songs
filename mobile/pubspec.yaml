@@ -1,13 +1,14 @@
 name: songs
 description: 'Сад звука — песни и материалы для занятий вокалом.'
 publish_to: 'none'
-version: 0.4.0+6
+version: 0.6.6+21
 environment:
   sdk: ^3.13.5
 dependencies:
   flutter:
     sdk: flutter
   http: ^1.6.0
+  crypto: ^3.0.7
   just_audio: ^0.10.6
   just_audio_background: ^0.0.1-beta.17
   flutter_secure_storage: ^11.2.0
@@ -17,6 +18,7 @@ dependencies:
   file_picker: ^13.1.0
   flutter_localizations:
     sdk: flutter
+  pdfx: ^2.11.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -51,3 +53,5 @@ flutter:
         - asset: assets/fonts/14efb9443652199ade5b.ttf
           weight: 500
           style: italic
+
+

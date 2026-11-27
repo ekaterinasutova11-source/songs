@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'data.dart';
+import 'garden_select.dart';
 import 'lyrics.dart';
+import 'player.dart';
 
 const readingFonts = <String, TextStyle>{
   'Современный': TextStyle(fontFamily: 'Manrope', fontSize: 16, height: 1.9),
@@ -42,8 +45,65 @@ String timecode(double seconds) {
   return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}${milliseconds == 0 ? '' : '.${milliseconds.toString().padLeft(3, '0')}'}';
 }
 
-Map<String, dynamic>? validTimings(Song song, String text) {
-  final raw = song.meta['timings'];
+String compactTimecode(double seconds) {
+  final hundredths = (seconds * 100).floor();
+  return '${hundredths ~/ 6000}:${((hundredths ~/ 100) % 60).toString().padLeft(2, '0')}:${(hundredths % 100).toString().padLeft(2, '0')}';
+}
+
+double? parseCompactTimecode(String value) {
+  final m = RegExp(r'^(\d{1,4}):([0-5]\d):(\d{1,2})$').firstMatch(value.trim());
+  if (m == null) return parseTimecode(value);
+  final v =
+      int.parse(m[1]!) * 60 +
+      int.parse(m[2]!) +
+      int.parse(m[3]!) / (m[3]!.length == 1 ? 10 : 100);
+  return v <= 86400 ? v : null;
+}
+
+final _timingDrafts =
+    <
+      String,
+      ({
+        String? track,
+        List<String> values,
+        Object? expected,
+        Object? expectedTrack,
+        Map<int, double> exact,
+        Map<int, String> displays,
+      })
+    >{};
+
+void clearTimingDrafts() => _timingDrafts.clear();
+
+bool timingDurationsMatch(double? a, double? b) =>
+    a != null &&
+    b != null &&
+    a.isFinite &&
+    b.isFinite &&
+    a > 0 &&
+    b > 0 &&
+    (a - b).abs() <= .100001;
+
+Map<String, dynamic>? validTimings(
+  Song song,
+  String text, {
+  String? trackName,
+  String? compatibleSourceTrack,
+}) {
+  final target = song.variants
+      .where((v) => v.file.name == trackName)
+      .firstOrNull;
+  final source = target?.kind == 'plus' ? compatibleSourceTrack : null;
+  final bindingName = source ?? trackName;
+  final byTrack = song.meta['timingsByTrack'];
+  final legacy = song.meta['timings'];
+  final raw =
+      bindingName != null && byTrack is Map && byTrack[bindingName] is Map
+      ? byTrack[bindingName]
+      : legacy;
+  if (bindingName != null && raw is Map && raw['track'] != bindingName) {
+    return null;
+  }
   if (raw is! Map) return null;
   final track = song.variants
       .where((v) => v.kind == 'minus' && v.file.name == raw['track'])
@@ -75,7 +135,10 @@ Map<String, dynamic>? validTimings(Song song, String text) {
       return null;
     }
   }
-  return Map<String, dynamic>.from(raw);
+  return {
+    ...Map<String, dynamic>.from(raw),
+    if (source != null) 'track': trackName,
+  };
 }
 
 // Carry styles across line breaks while giving each row its own safe markup.
@@ -125,21 +188,137 @@ List<String> styledLines(String text) {
   return lines.map((l) => l.toString()).toList();
 }
 
-class TimedLyrics extends StatelessWidget {
+class TimedLyrics extends StatefulWidget {
   const TimedLyrics({
     super.key,
     required this.song,
     required this.text,
     required this.onSeek,
     this.style,
+    this.position,
+    this.trackName,
+    this.compatibleSourceTrack,
   });
   final Song song;
   final String text;
   final TextStyle? style;
+  final Duration? position;
+  final String? trackName;
+  final String? compatibleSourceTrack;
   final void Function(AudioVariant, double) onSeek;
   @override
+  State<TimedLyrics> createState() => _TimedLyricsState();
+}
+
+int? activeTimingLine(Map<String, dynamic>? timings, Duration? position) {
+  if (timings == null || position == null) return null;
+  final seconds = position.inMicroseconds / 1000000;
+  int? line;
+  double found = -1;
+  for (final row in timings['lines'] as List) {
+    final time = (row['seconds'] as num).toDouble();
+    if (time <= seconds && time >= found) {
+      found = time;
+      line = row['line'] as int;
+    }
+  }
+  return line;
+}
+
+class _TimedLyricsState extends State<TimedLyrics> {
+  bool following = true;
+  final rowKeys = <int, GlobalKey>{};
+  final highlightStack = GlobalKey();
+  Rect? highlightRect;
+  ScrollPosition? scroll;
+  int? active;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = Scrollable.maybeOf(context)?.position;
+    if (next != scroll) {
+      scroll?.isScrollingNotifier.removeListener(_onScroll);
+      scroll?.removeListener(_onScroll);
+      scroll = next;
+      scroll?.isScrollingNotifier.addListener(_onScroll);
+      scroll?.addListener(_onScroll);
+    }
+  }
+
+  void _measureHighlight() {
+    if (!mounted || active == null) return;
+    final row = rowKeys[active]?.currentContext?.findRenderObject();
+    final stack = highlightStack.currentContext?.findRenderObject();
+    if (row is! RenderBox ||
+        stack is! RenderBox ||
+        !row.hasSize ||
+        !stack.hasSize) {
+      return;
+    }
+    final next = row.localToGlobal(Offset.zero, ancestor: stack) & row.size;
+    if (highlightRect == null ||
+        (highlightRect!.top - next.top).abs() > .5 ||
+        (highlightRect!.height - next.height).abs() > .5) {
+      setState(() => highlightRect = next);
+    }
+  }
+
+  void _onScroll() {
+    if (following &&
+        scroll?.isScrollingNotifier.value == true &&
+        scroll?.userScrollDirection != ScrollDirection.idle &&
+        mounted) {
+      setState(() => following = false);
+    }
+  }
+
+  void _follow() {
+    final context = rowKeys[active]?.currentContext;
+    if (!following || context == null) return;
+    final target = context.findRenderObject();
+    if (target == null || scroll == null) return;
+    // Scroll only this reader, never all ancestor viewports (the player
+    // transport must stay in place above the independently scrolling lyrics).
+    scroll!.ensureVisible(
+      target,
+      duration: const Duration(milliseconds: 250),
+      alignment: .35,
+    );
+  }
+
+  @override
+  void didUpdateWidget(TimedLyrics old) {
+    super.didUpdateWidget(old);
+    if (old.trackName != widget.trackName || old.song.key != widget.song.key) {
+      following = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    scroll?.isScrollingNotifier.removeListener(_onScroll);
+    scroll?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final timings = validTimings(song, text);
+    final song = widget.song, text = widget.text, style = widget.style;
+    final onSeek = widget.onSeek;
+    final timings = validTimings(
+      song,
+      text,
+      trackName: widget.trackName,
+      compatibleSourceTrack: widget.compatibleSourceTrack,
+    );
+    final next = activeTimingLine(timings, widget.position);
+    if (active != next) {
+      active = next;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _follow();
+      });
+    }
+
     if (timings == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -161,47 +340,98 @@ class TimedLyrics extends StatelessWidget {
       (v) => v.file.name == timings['track'],
     );
     final lines = styledLines(text);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureHighlight());
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < lines.length; i++)
-          InkWell(
-            onTap: values.containsKey(i)
-                ? () => onSeek(track, values[i]!)
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 62,
-                    child: values.containsKey(i)
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Text(
-                              timecode(values[i]!),
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.primary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                  Expanded(
-                    child: IgnorePointer(
-                      child: FormattedLyrics(
-                        lines[i].isEmpty ? ' ' : lines[i],
-                        style: style,
-                      ),
-                    ),
-                  ),
-                ],
+        if (widget.position != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                setState(() => following = true);
+                _follow();
+              },
+              icon: Icon(
+                following ? Icons.my_location : Icons.location_searching,
+              ),
+              label: Text(
+                following ? 'Следуем за музыкой' : 'Вернуться к текущей строке',
               ),
             ),
           ),
+        Stack(
+          key: highlightStack,
+          children: [
+            if (highlightRect != null && active != null)
+              AnimatedPositioned(
+                key: const ValueKey('timing-active-highlight'),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240),
+                curve: Curves.easeInOutCubic,
+                top: highlightRect!.top,
+                left: 0,
+                right: 0,
+                height: highlightRect!.height,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primaryContainer
+                          .withValues(alpha: .55),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < lines.length; i++)
+                  InkWell(
+                    key: rowKeys.putIfAbsent(i, () => GlobalKey()),
+                    onTap: values.containsKey(i)
+                        ? () => onSeek(track, values[i]!)
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 62,
+                            child: values.containsKey(i)
+                                ? Padding(
+                                    padding: const EdgeInsets.only(top: 5),
+                                    child: Text(
+                                      compactTimecode(values[i]!),
+                                      style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          Expanded(
+                            child: IgnorePointer(
+                              child: FormattedLyrics(
+                                lines[i].isEmpty ? ' ' : lines[i],
+                                style: style,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -214,10 +444,23 @@ class TimingEditorPage extends StatefulWidget {
     required this.text,
     required this.save,
     required this.currentPosition,
+    this.player,
+    this.draftId = '',
+    this.style,
+    this.playTrack,
+    this.saveWithExpected,
+    this.saveForTrack,
   });
+  final String draftId;
+  final TextStyle? style;
+  final PlayerController? player;
+  final Future<void> Function(AudioVariant)? playTrack;
   final Song song;
   final String text;
   final Future<void> Function(Map<String, dynamic>?) save;
+  final Future<void> Function(Map<String, dynamic>?, Object?)? saveWithExpected;
+  final Future<void> Function(Map<String, dynamic>?, Object?, String?, Object?)?
+  saveForTrack;
   final Duration? Function(String track) currentPosition;
   @override
   State<TimingEditorPage> createState() => _TimingEditorPageState();
@@ -236,6 +479,15 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
   late final controls = [
     for (var i = 0; i < lines.length; i++) TextEditingController(),
   ];
+  String get _draftKey =>
+      '${widget.draftId}:${widget.song.key}:${widget.song.lyricsFile?.modified}';
+  late final displayLines = styledLines(widget.text);
+  final _originalSeconds = <int, double>{};
+  final _originalDisplays = <int, String>{};
+  String? _originalTrack;
+  late Object? _expectedTimings = widget.song.meta['timings'];
+  Object? _expectedTrackTimings;
+  bool _saved = false;
   bool _saving = false;
   bool _allowPop = false;
   late String? _initialTrack;
@@ -254,9 +506,33 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
     final data = validTimings(widget.song, widget.text);
     if (data != null) {
       for (final line in data['lines'] as List) {
-        controls[line['line'] as int].text = timecode(
+        _originalSeconds[line['line'] as int] = (line['seconds'] as num)
+            .toDouble();
+        controls[line['line'] as int].text = compactTimecode(
           (line['seconds'] as num).toDouble(),
         );
+      }
+    }
+    _originalTrack = track;
+    _expectedTrackTimings =
+        (widget.song.meta['timingsByTrack'] as Map?)?[track];
+    for (final i in _originalSeconds.keys) {
+      _originalDisplays[i] = controls[i].text;
+    }
+    final draft = _timingDrafts[_draftKey];
+    if (draft != null && draft.values.length == controls.length) {
+      track = draft.track;
+      _expectedTimings = draft.expected;
+      _expectedTrackTimings = draft.expectedTrack;
+      _originalTrack = draft.track;
+      _originalSeconds
+        ..clear()
+        ..addAll(draft.exact);
+      _originalDisplays
+        ..clear()
+        ..addAll(draft.displays);
+      for (var i = 0; i < controls.length; i++) {
+        controls[i].text = draft.values[i];
       }
     }
     _initialTrack = track;
@@ -271,24 +547,7 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
   }
 
   Future<void> _leave() async {
-    if (_saving) return;
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Выйти без сохранения таймкодов?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Продолжить'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Выйти без сохранения'),
-          ),
-        ],
-      ),
-    );
-    if (leave == true && mounted) {
+    if (!_saving && mounted) {
       setState(() => _allowPop = true);
       Navigator.pop(context);
     }
@@ -297,14 +556,14 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
   Future<void> _changeTrack(String? value) async {
     if (value == null || value == track || _saving) return;
     var change = true;
-    if (controls.any((c) => c.text.trim().isNotEmpty)) {
+    if (_dirty) {
       change =
           await showDialog<bool>(
             context: context,
             builder: (c) => AlertDialog(
               title: const Text('Сменить минусовку?'),
               content: const Text(
-                'Таймкоды текущей записи будут очищены. Для другой минусовки нужно указать время заново.',
+                'Несохранённые изменения этой записи будут сброшены. Сохранённые таймкоды каждой версии останутся.',
               ),
               actions: [
                 TextButton(
@@ -313,23 +572,49 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
                 ),
                 TextButton(
                   onPressed: () => Navigator.pop(c, true),
-                  child: const Text('Сменить и очистить'),
+                  child: const Text('Сменить'),
                 ),
               ],
             ),
           ) ??
           false;
     }
-    if (!mounted) return;
+    if (!mounted || !change) return;
+    final saved = validTimings(widget.song, widget.text, trackName: value);
     setState(() {
       _trackRevision++;
-      if (change) {
-        track = value;
-        for (final c in controls) {
-          c.clear();
+      track = value;
+      _expectedTrackTimings =
+          (widget.song.meta['timingsByTrack'] as Map?)?[value];
+      _originalTrack = value;
+      _originalSeconds.clear();
+      _originalDisplays.clear();
+      for (final c in controls) {
+        c.clear();
+      }
+      for (final row in saved?['lines'] as List? ?? []) {
+        final i = row['line'] as int;
+        final seconds = (row['seconds'] as num).toDouble();
+        controls[i].text = compactTimecode(seconds);
+        _originalSeconds[i] = seconds;
+        _originalDisplays[i] = controls[i].text;
+      }
+      _initialTrack = track;
+      _initialValues = controls.map((c) => c.text).toList();
+    });
+    final selected = tracks.where((v) => v.file.name == value).firstOrNull;
+    if (selected != null && widget.playTrack != null) {
+      try {
+        await widget.playTrack!(selected);
+      } catch (_) {
+        if (mounted) {
+          setState(
+            () => _error =
+                'Не удалось включить выбранную минусовку. Попробуйте ещё раз.',
+          );
         }
       }
-    });
+    }
   }
 
   Future<void> _save({bool clear = false}) async {
@@ -345,7 +630,12 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
       for (var i = 0; i < lines.length; i++) {
         final value = controls[i].text.trim();
         if (value.isEmpty) continue;
-        final seconds = parseTimecode(value);
+        final seconds =
+            track == _originalTrack &&
+                value == _originalDisplays[i] &&
+                _originalSeconds.containsKey(i)
+            ? _originalSeconds[i]
+            : parseCompactTimecode(value);
         if (seconds == null) {
           setState(() => _error = 'Строка ${i + 1}: введите время вида 02:33.');
           return;
@@ -367,7 +657,20 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
       _error = null;
     });
     try {
-      await widget.save(data);
+      if (widget.saveForTrack != null) {
+        await widget.saveForTrack!(
+          data,
+          _expectedTimings,
+          track,
+          _expectedTrackTimings,
+        );
+      } else if (widget.saveWithExpected != null) {
+        await widget.saveWithExpected!(data, _expectedTimings);
+      } else {
+        await widget.save(data);
+      }
+      _saved = true;
+      _timingDrafts.remove(_draftKey);
       if (mounted) {
         setState(() => _allowPop = true);
         Navigator.pop(context, true);
@@ -376,7 +679,7 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
       if (mounted) {
         setState(
           () => _error = e.status == 409
-              ? 'Текст или минусовка изменились. Вернитесь к песне и обновите материалы.'
+              ? 'Таймкоды, текст или минусовка уже изменились. Черновик сохранён; обновите материалы перед повтором.'
               : e.message,
         );
       }
@@ -397,7 +700,12 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
     },
     child: Scaffold(
       appBar: AppBar(
-        title: const Text('Таймкоды строк'),
+        leading: BackButton(onPressed: _saving ? null : _leave),
+        title: const Text(
+          'Таймкоды строк',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           TextButton(
             onPressed: _saving ? null : () => _save(),
@@ -405,6 +713,18 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
           ),
         ],
       ),
+      bottomNavigationBar: widget.player == null
+          ? null
+          : _TimingPlaybackBar(
+              player: widget.player!,
+              track: track,
+              isSelected: () =>
+                  track != null && widget.currentPosition(track!) != null,
+              playTrack: () {
+                final v = tracks.where((v) => v.file.name == track).firstOrNull;
+                if (v != null) widget.playTrack?.call(v);
+              },
+            ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -413,7 +733,7 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
               'Выберите минусовку и укажите время у нужных строк. «Сейчас» берёт позицию этой записи из плеера.',
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
+            GardenSelect<String>(
               key: ValueKey('timing-track-$track-$_trackRevision'),
               initialValue: track,
               isExpanded: true,
@@ -446,7 +766,7 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      FormattedLyrics(lines[i]),
+                      FormattedLyrics(displayLines[i], style: widget.style),
                       const SizedBox(height: 6),
                       Row(
                         children: [
@@ -456,7 +776,7 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
                               enabled: !_saving,
                               keyboardType: TextInputType.datetime,
                               decoration: InputDecoration(
-                                labelText: 'Строка ${i + 1}: мм:сс',
+                                labelText: 'Строка ${i + 1}: м:сс:сотые',
                                 hintText: '02:33',
                               ),
                             ),
@@ -474,9 +794,13 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
                                         () => _error = 'Сначала включите выбранную минусовку.',
                                       );
                                     } else {
-                                      controls[i].text = timecode(
-                                        position.inMilliseconds / 1000,
-                                      );
+                                      final seconds =
+                                          position.inMicroseconds / 1000000;
+                                      final display = compactTimecode(seconds);
+                                      _originalTrack = track;
+                                      _originalSeconds[i] = seconds;
+                                      _originalDisplays[i] = display;
+                                      controls[i].text = display;
                                     }
                                   },
                             child: const Text('Сейчас'),
@@ -497,9 +821,119 @@ class _TimingEditorPageState extends State<TimingEditorPage> {
   );
   @override
   void dispose() {
+    if (!_saved && _dirty) {
+      _timingDrafts[_draftKey] = (
+        track: track,
+        values: controls.map((c) => c.text).toList(),
+        expected: _expectedTimings,
+        expectedTrack: _expectedTrackTimings,
+        exact: Map.of(_originalSeconds),
+        displays: Map.of(_originalDisplays),
+      );
+    }
     for (final c in controls) {
       c.dispose();
     }
     super.dispose();
   }
+}
+
+/// A bounded bottom bar: Slider's unconstrained height must never consume the
+/// Scaffold body. A drag is local until release, then emits exactly one seek.
+class _TimingPlaybackBar extends StatefulWidget {
+  const _TimingPlaybackBar({
+    required this.player,
+    required this.track,
+    required this.isSelected,
+    required this.playTrack,
+  });
+  final PlayerController player;
+  final String? track;
+  final bool Function() isSelected;
+  final VoidCallback playTrack;
+  @override
+  State<_TimingPlaybackBar> createState() => _TimingPlaybackBarState();
+}
+
+class _TimingPlaybackBarState extends State<_TimingPlaybackBar> {
+  double? _drag;
+  int _revision = 0;
+  @override
+  void didUpdateWidget(_TimingPlaybackBar old) {
+    super.didUpdateWidget(old);
+    if (old.track != widget.track) {
+      _drag = null;
+      _revision++;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SizedBox(
+      height: 64,
+      child: Material(
+        elevation: 8,
+        child: ListenableBuilder(
+          listenable: widget.player,
+          builder: (context, _) {
+            final p = widget.player, same = widget.isSelected();
+            final max = same && p.duration.inMilliseconds > 0
+                ? p.duration.inMilliseconds.toDouble()
+                : 1.0;
+            final current =
+                (_drag ?? (same ? p.position.inMilliseconds.toDouble() : 0))
+                    .clamp(0.0, max);
+            return Row(
+              children: [
+                IconButton(
+                  tooltip: same && p.isPlaying ? 'Пауза' : 'Воспроизвести',
+                  icon: Icon(
+                    same && p.isPlaying ? Icons.pause : Icons.play_arrow,
+                  ),
+                  onPressed: () {
+                    if (same) {
+                      p.togglePlayback();
+                    } else {
+                      widget.playTrack();
+                    }
+                  },
+                ),
+                Expanded(
+                  child: Slider(
+                    value: current,
+                    max: max,
+                    onChangeStart: same && p.canSeek
+                        ? (v) {
+                            _revision++;
+                            setState(() => _drag = v);
+                          }
+                        : null,
+                    onChanged: same && p.canSeek
+                        ? (v) => setState(() => _drag = v)
+                        : null,
+                    onChangeEnd: same && p.canSeek
+                        ? (v) async {
+                            final revision = _revision;
+                            await p.seekTo(Duration(milliseconds: v.round()));
+                            if (mounted && revision == _revision) {
+                              setState(() => _drag = null);
+                            }
+                          }
+                        : null,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Text(
+                    compactTimecode(current / 1000),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
 }

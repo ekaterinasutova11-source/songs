@@ -60,7 +60,92 @@ Future<void> _openEditor(
 q.QuillController _controller(WidgetTester tester) =>
     tester.widget<q.QuillEditor>(find.byType(q.QuillEditor)).controller;
 
+Future<void> _selectionMenu(WidgetTester tester) async {
+  final raw = tester.state<q.QuillRawEditorState>(
+    find.byType(q.QuillRawEditor),
+  );
+  raw.widget.config.focusNode.requestFocus();
+  await tester.pump();
+  raw.showToolbar();
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'phone selection opens bottom palette and preserves range on cancel and apply',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await _openEditor(tester, save: (_) async {});
+      expect(find.byTooltip('Цвет букв'), findsNothing);
+      final controller = _controller(tester);
+      const selection = TextSelection(baseOffset: 0, extentOffset: 6);
+      controller.updateSelection(selection, q.ChangeSource.local);
+      await _selectionMenu(tester);
+      await tester.tap(find.byTooltip('Цвет букв'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.getBottomLeft(find.byType(BottomSheet)).dy, 844);
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
+      expect(controller.selection, selection);
+      await _selectionMenu(tester);
+      await tester.tap(find.byTooltip('Цвет маркера'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Выбрать цвет Голубой'));
+      await tester.pumpAndSettle();
+      expect(controller.selection, selection);
+      expect(
+        controller.getSelectionStyle().attributes['background']?.value,
+        '#90caf9',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('bottom palette fits narrow phone with keyboard and large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showModalBottomSheet<String>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (_) =>
+                    const SongColorDialog(marker: true, bottomSheet: true),
+              ),
+              child: const Text('Палитра'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Палитра'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Отмена'));
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'all adjacent emphasis transitions preserve both visible character styles',
     () {
@@ -288,16 +373,7 @@ void main() {
       'Цвет букв',
       'Цвет маркера',
     ]) {
-      expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (widget) => widget is IconButton && widget.tooltip == tooltip,
-              ),
-            )
-            .onPressed,
-        isNull,
-      );
+      expect(find.byTooltip(tooltip), findsNothing);
     }
     pending.complete();
     await tester.pumpAndSettle();
@@ -328,6 +404,8 @@ void main() {
     );
     await tester.tap(find.text('Палитра'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Свой цвет'));
+    await tester.pumpAndSettle();
     Finder field(String name) => find.byWidgetPredicate(
       (widget) => widget is TextField && widget.decoration?.labelText == name,
     );
@@ -353,14 +431,14 @@ void main() {
         const TextSelection(baseOffset: 0, extentOffset: 6),
         q.ChangeSource.local,
       );
-      await tester.pump();
+      await _selectionMenu(tester);
       await tester.tap(find.byTooltip('Цвет букв'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Выбрать цвет #1565c0'));
+      await tester.tap(find.byTooltip('Выбрать цвет Синий'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Цвет маркера'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Выбрать цвет #a5d6a7'));
+      await tester.tap(find.byTooltip('Выбрать цвет Зелёный'));
       await tester.pumpAndSettle();
       var style = controller.getSelectionStyle().attributes;
       expect(style['color']?.value, '#1565c0');

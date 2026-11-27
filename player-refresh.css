@@ -1,0 +1,81 @@
+/* Player and song-page refresh. Audio state remains owned by app.js. */
+:root #player.player{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"header" "wave" "controls";gap:5px;padding:10px 20px calc(10px + env(safe-area-inset-bottom));width:min(1000px,calc(100% - 32px));max-height:calc(var(--screen-height,100dvh) - 12px);overflow:visible;isolation:isolate}
+:root #player.player.with-lyrics{grid-template-areas:"header" "wave" "controls" "lyrics";overflow:visible}
+#player .p-header{grid-area:header;display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+:root #player .p-info{grid-area:auto;display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:0 6px;flex:1;min-width:0;align-items:center}
+:root #player .p-title{grid-column:1;grid-row:1;display:block;margin:0;font:600 16px/1.4 Manrope,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:none}
+:root #player .p-sub{grid-column:1;grid-row:2;font-size:11px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;min-width:0}
+#player .p-record-choice{grid-column:2;grid-row:1/3;align-self:stretch;border:0;background:transparent;color:var(--muted);cursor:pointer;min-width:28px;padding:0;font-size:18px;border-radius:8px}
+:root #player .p-return{grid-column:1/3;grid-row:3;justify-self:start;font-size:10px;line-height:1.4;padding:0;background:none;border:0;min-height:20px;margin:0;color:var(--accent);cursor:pointer}
+:root #player .p-impulse{display:none}
+#player .p-head-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
+:root #player .p-head-actions>button{display:grid;place-items:center;width:36px;height:36px;min-width:36px;margin:0;padding:7px;background:transparent;border:0;border-radius:10px;color:var(--muted);cursor:pointer;grid-area:auto}
+:root #player .p-head-actions>button:hover,:root #player .p-head-actions>button[aria-expanded=true]{background:var(--accent-soft);color:var(--accent)}
+#player .p-text svg,#player .p-more svg,.song-edit-button svg,.track-info-button svg,.account-menu-trigger svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+#player .p-wave-row{grid-area:wave;display:flex;align-items:center;gap:12px;min-width:0}
+#player .p-wave-row>.p-cur,#player .p-wave-row>.p-dur{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;flex:0 0 auto;line-height:1.4;min-width:28px}
+:root #player .p-waveform{grid-area:auto;display:block;flex:1;min-width:0;height:36px;cursor:ew-resize;touch-action:none;border-radius:6px}
+:root #player .p-waveform .waveform-canvas{height:36px;width:100%;display:block;pointer-events:none}
+#player .p-waveform[aria-disabled=true]{cursor:default}
+#player .waveform-status{position:absolute;inset:0;width:100%;font-size:10px;text-align:center;padding:0;background:var(--surface);border:0;color:var(--muted);height:auto;min-height:0}
+#player .waveform-status:empty{display:none}
+:root #player .p-timeline,:root #player .p-extra{display:none!important}
+:root #player .p-controls{grid-area:controls;display:flex;align-items:center;justify-content:center;gap:16px;width:100%;padding:0;margin:0}
+:root #player .p-controls>.p-btn{width:38px;height:38px;min-width:38px;flex:0 0 38px;padding:8px}
+:root #player .p-controls>.p-play{width:44px;height:44px;min-width:44px;flex-basis:44px}
+#player .player-track-tools{position:absolute;z-index:4;right:0;bottom:calc(100% + 10px);width:min(380px,calc(var(--screen-width,100vw) - 24px));max-height:calc(var(--screen-height,100dvh) - var(--player-height,160px) - 24px);overflow:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 10px 38px rgb(30 16 42 / .14)}
+#player .audio-tool-heading{justify-content:space-between;gap:8px;font-size:15px}
+#player .audio-tool-heading>.link-btn{width:32px;height:32px;font-size:24px;line-height:1;padding:0}
+#player .audio-tool-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+#player .audio-tool-button{min-height:42px;font-size:13px;background:transparent;text-align:center}
+#player .audio-tool-button[aria-expanded=true]{background:var(--accent-soft);color:var(--accent)}
+#player .audio-tool-panel{padding:10px 0;background:none;border-radius:0;min-width:0}
+#player .audio-tool-panel .p-speed-control{display:flex;gap:14px;align-items:center;margin:12px 0;min-width:0;font-size:14px}
+#player .audio-tool-panel .p-speed{width:100%;min-width:0;flex:1;height:40px}
+#player .audio-tool-actions{gap:8px;align-items:stretch}
+#player .audio-tool-actions>.btn{white-space:normal;line-height:1.4;flex:1 1 135px;min-height:42px;padding:9px 12px}
+#player .audio-tool-download{margin-top:6px;border-top:1px solid var(--line);padding-top:10px;text-align:right}
+#player .audio-tool-download>.p-dl{display:inline-flex;width:40px;height:40px;padding:10px;color:var(--accent);border:1px solid var(--line);border-radius:10px;cursor:pointer}
+:root #player .p-reading{grid-area:lyrics;min-height:0;max-height:min(50dvh,450px,calc(var(--screen-height,100dvh) - var(--header-height,72px) - 210px));overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--line);margin-top:8px;padding-top:10px}
+#player .p-reading-head{display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:13px;padding-bottom:6px}
+#player .p-reading .reading{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:0;border:0}
+#player .p-reading .reading.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#player .p-reading .reading-appearance{grid-column:1/-1;justify-self:end;margin:0;font-size:11px;max-width:100%}
+#player .p-reading .lyrics{padding:12px;background:none;border:0;min-width:0}
+.context-panel{position:fixed;z-index:110;margin:0;padding:16px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 40px rgb(30 16 42 / .16);overflow:auto;overscroll-behavior:contain}
+.context-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;font-size:14px;line-height:1.5}
+.context-close{display:grid;place-items:center;width:32px;height:32px;min-width:32px;padding:0;border:0;border-radius:9px;background:none;color:var(--muted);font-size:24px;cursor:pointer}
+.context-menu-list{display:grid;gap:8px}
+.context-menu-item{display:flex;align-items:center;text-align:left;min-height:44px;border:1px solid transparent;border-radius:10px;padding:10px 12px;background:transparent;color:var(--text);font:inherit;font-size:13px;line-height:1.55;overflow-wrap:anywhere;cursor:pointer}
+.context-menu-item:hover,.context-menu-item[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--line)}
+.context-panel .track-analysis{display:grid;gap:12px;margin:0;padding:0;grid-column:auto;align-items:start}
+.context-panel .track-analysis>.btn{justify-self:start;text-align:left;white-space:normal}
+.track-info-button{display:grid;place-items:center;min-width:40px;width:40px;height:44px;padding:10px;border:0;background:none;color:inherit;cursor:pointer;border-radius:10px}
+.track-info-button:hover{background:rgb(128 108 145 / .1)}
+.song .variant-slot{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 40px auto;align-items:center;gap:0;border-radius:16px;overflow:visible;background:var(--minus-soft);color:var(--minus)}
+.song .variant-slot.plus{background:var(--plus-soft);color:var(--plus)}.song .variant-slot.orig{background:var(--orig-soft);color:var(--orig)}
+.song .variant-slot>.chip{height:100%;min-height:70px;min-width:0;border-radius:16px;border:1px solid transparent;background:transparent}
+.song .variant-slot>.chip.active{border-color:currentColor}
+.song .variant-slot>.variant-download{grid-column:3;grid-row:1;border:0;border-left:1px solid rgb(128 108 145 / .1);border-radius:0;background:none;color:inherit;align-self:stretch;min-width:44px;padding:8px 12px;display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.song .variant-slot>.track-info-button{grid-column:2;grid-row:1}
+.variant-label,.variant-help{min-width:0;overflow-wrap:anywhere}
+.song .song-head{display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:4px}
+.song-edit-button{display:inline-flex;align-items:center;gap:8px;margin-left:auto;white-space:nowrap;font-size:13px;min-height:42px;padding:8px 12px;color:var(--accent)}
+.song .impulse{flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 18px}
+.song .impulse-label{display:inline-flex;align-items:center;gap:5px;min-height:36px;border:0;background:none;padding:0;color:var(--accent);font:inherit;font-weight:600;font-size:12px;letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
+.song .impulse-label>span{font-size:12px;letter-spacing:normal}
+.song .impulse-input{width:min(240px,100%);min-width:120px;min-height:40px}
+.song-breadcrumb{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:16px;line-height:1.6;margin:4px 0 14px;color:var(--muted)}
+.song-breadcrumb>span{display:inline-flex;width:12px;flex:0 0 12px;justify-content:center;font-size:21px;line-height:1}
+.song-breadcrumb>h1{display:inline;margin:0;font:600 16px/1.6 Manrope,system-ui,sans-serif;color:var(--text);letter-spacing:normal}
+.song-breadcrumb>a{color:var(--muted);text-decoration:none}.song-breadcrumb>a:hover{color:var(--accent);text-decoration:underline}
+.reading.two{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.reading>.reading-appearance{grid-column:1/-1;min-width:0;max-width:100%}.reading>.follow-current{grid-column:1/-1;justify-self:center;width:auto;margin:0}
+.reading>.lyrics{min-width:0;width:100%}.reading .lyrics-font{max-width:100%;min-width:0}
+.lyrics-text .lyric-line{display:block;width:100%;box-sizing:border-box;white-space:pre-wrap;text-align:left;line-height:1.7;border-radius:10px;margin:5px 0;padding:8px 12px;font:inherit;transition:background-color .2s,color .2s;min-width:0;overflow-wrap:anywhere}
+.lyrics-text .lyric-timed{position:relative;padding-left:72px;color:var(--muted);background:none;border:0;font-weight:400}
+.lyrics-text .lyric-timed:before{position:absolute;left:10px;top:11px;content:attr(data-time);font:400 10px/1.6 Manrope,system-ui,sans-serif;color:var(--muted);width:54px}
+.lyrics-text .is-current-line{background:var(--accent-soft);color:var(--text);box-shadow:inset 3px 0 var(--accent);font-weight:600}
+.lyrics-text .lyric-timed:not(.is-current-line):hover{background:var(--surface-2);color:var(--text)}
+@media(max-width:700px){:root #player.player{width:100%;padding:9px 12px calc(9px + env(safe-area-inset-bottom));gap:3px;border-radius:18px 18px 0 0}:root #player .p-title{font-size:13px}:root #player .p-sub{font-size:10px}:root #player .p-head-actions>button{width:40px;height:40px;min-width:40px}:root #player .p-controls{gap:12px}:root #player .p-controls>.p-btn{width:40px;height:40px;min-width:40px;flex-basis:40px}:root #player .p-controls>.p-play{width:44px;height:44px;min-width:44px;flex-basis:44px}:root #player .p-waveform,:root #player .p-waveform .waveform-canvas{height:40px}#player .p-wave-row{gap:8px}#player .p-wave-row>.p-cur,#player .p-wave-row>.p-dur{font-size:10px;min-width:25px}#player .player-track-tools{right:8px;bottom:calc(100% + 8px);width:min(380px,calc(var(--screen-width,100vw) - 16px));padding:16px}.song .variants{gap:10px}.song .variant-slot>.chip{min-height:66px}.song .variant-slot>.variant-download{font-size:0;width:44px;padding:8px}.song .variant-slot>.variant-download:before{content:'↓';font-size:23px}.song-edit-button{padding:8px;min-width:42px}.song-edit-button>span{display:none}.song-breadcrumb{font-size:13px;gap:8px;margin-bottom:8px}.song-breadcrumb>span{width:10px;flex-basis:10px}.song-breadcrumb>h1{font-size:13px}.reading.two{gap:12px}.reading.two>.lyrics{padding:10px}.reading.two .lyric-timed{padding-left:8px;padding-top:23px}.reading.two .lyric-timed:before{top:4px;left:8px}.lyrics-text .lyric-timed{padding-left:64px}.lyrics-text .lyric-timed:before{left:8px;width:50px;font-size:9px}}
+@media(prefers-reduced-motion:reduce){.lyrics-text .lyric-line{transition:none}}

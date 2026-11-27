@@ -1,0 +1,83 @@
+// Real browser, synthetic pupil and synthetic 4-second audio only.
+import fs from 'node:fs';import path from 'node:path';import http from 'node:http';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const published=process.argv.includes('--published');
+const server=http.createServer(async(req,res)=>{try{const name=decodeURIComponent(new URL(req.url,'http://localhost').pathname).slice(1)||'index.html';if(!/^[\w./-]+$/.test(name)||name.includes('..'))throw Error();const body=published?Buffer.from(await(await fetch('https://sadzvuka.ru/'+name)).arrayBuffer()):fs.readFileSync(path.join(process.cwd(),name));res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.html')?'text/html':'application/octet-stream');res.end(body);}catch{res.statusCode=404;res.end();}});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const wav=Buffer.alloc(44+16000*4*2);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);for(let i=0;i<64000;i++)wav.writeInt16LE(Math.round(1500*Math.sin(i/16000*440*Math.PI*2)),44+i*2);
+const browser=await chromium.launch({channel:'msedge',headless:true});
+try{
+  const context=await browser.newContext({viewport:{width:1280,height:1000}});const errors=[],calls=[];
+  await context.route('https://135.106.183.211/api',async route=>{
+    const body=JSON.parse(route.request().postData());calls.push(body);
+    let response={ok:true};
+    if(body.action==='library')response={role:'student',ownId:'test',preferences:{readingFont:'book'},students:[{id:'test',name:'Пример',alias:'primer-a1',aliases:['old-primer'],files:[{name:'Example -.wav',size:wav.length,modified:'2026-10-23'},{name:'Example.txt',modified:'2026-10-23'},{name:'Example.pdf'}],meta:{example:{translation:'Пример перевода'}}},{id:'group',name:'Учебный дуэт',kind:'duet',alias:'duet-a1',files:[{name:'Example -.wav',size:wav.length,modified:'2026-10-23'},{name:'Example.txt',modified:'2026-10-23'}],meta:{example:{translation:'Перевод дуэта'}}}]};
+    if(body.action==='url')response={href:`https://135.106.183.211/media?test=${body.name.endsWith('.txt')?'text':body.name.endsWith('.pdf')?'pdf':'audio'}`};
+    if(body.action==='waveform')response={duration:4,bins:48,peaks:Array.from({length:48},(_,i)=>i%3?.7:.3)};
+    if(body.action==='renderAudio')response={href:'https://135.106.183.211/media?test=audio',name:'Example — Пример (+2).mp3',published:false};
+    await route.fulfill({contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify(response)});
+  });
+  await context.route('https://135.106.183.211/media?*',route=>{
+    const type=new URL(route.request().url()).searchParams.get('test');
+    return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},contentType:type==='audio'?'audio/wav':type==='pdf'?'application/pdf':'text/plain; charset=utf-8',body:type==='audio'?wav:type==='pdf'?'%PDF-1.4\n%%EOF':'[red]**Первая строка\nВторая строка**[/red]\nТретья строка'});
+  });
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/?api=cloud#/s/fake-key123/space/old-primer/song/example`);
+  await page.getByRole('button',{name:'Таймкоды',exact:true}).click();
+  assert.equal(await page.locator('html').getAttribute('data-lyrics-font'),'book');
+  const rows=page.locator('.timing-row');await rows.first().waitFor();assert.equal(await rows.count(),3);
+  assert.equal(await rows.nth(1).locator('.timing-preview').innerText(),'Вторая строка');
+  assert.equal(await rows.nth(1).locator('.timing-preview b').count(),1);
+  await page.locator('.timing-input').first().fill('1:23:45');
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:'outputs/practice-timings-mobile.png'});
+  await page.setViewportSize({width:1280,height:1000});
+  await page.getByRole('button',{name:'Свернуть таймкоды, сохранив черновик',exact:true}).click();
+  assert(await page.locator('.timing-resume').isVisible());
+  await page.getByRole('button',{name:'Рядом',exact:true}).click();
+  await page.locator('.timing-resume').click();
+  assert.equal(await page.locator('.timing-input').first().inputValue(),'1:23:45');
+  await page.locator('.timing-play').click();
+  await page.waitForFunction(()=>{const a=document.querySelector('#song-audio');return !a.paused&&a.duration===4;});
+  await page.locator('.timing-mini .p-seek').evaluate(el=>{el.value='500';el.dispatchEvent(new Event('input',{bubbles:true}));});
+  await rows.nth(1).getByRole('button',{name:'Сейчас',exact:true}).click();
+  const marked=await page.locator('#song-audio').evaluate(a=>a.currentTime);
+  await page.locator('.timing-play').click();
+  assert(await page.locator('#song-audio').evaluate(a=>a.paused));
+  await page.locator('.timing-dialog').getByRole('button',{name:'Сохранить',exact:true}).click();
+  await page.waitForSelector('.timing-dialog',{state:'detached'});
+  const saved=calls.find(c=>c.action==='saveTimings');assert.equal(saved.timings.lines[0].seconds,83.45);assert(Math.abs(saved.timings.lines[1].seconds-marked)<.25);
+  assert.equal(await page.locator('.chip.is-playing').count(),0);
+  const pitch=page.getByRole('button',{name:'Тон 0',exact:true});await pitch.click();
+  assert.equal(await page.getByRole('button',{name:'Добавить в пространство',exact:true,includeHidden:true}).count(),1);
+  assert(!await page.getByRole('button',{name:'Добавить в пространство',exact:true,includeHidden:true}).isVisible());
+  await page.getByRole('slider',{name:'Высота в полутонах'}).fill('2');
+  await page.getByRole('button',{name:'Послушать',exact:true}).click();
+  await page.getByRole('button',{name:'Тон +2',exact:true}).waitFor();
+  assert.equal(calls.find(c=>c.action==='renderAudio').semitones,2);
+  await page.getByRole('button',{name:'К песне ↗',exact:true}).click();
+  assert(page.url().includes('/space/primer-a1/song/example'));
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:900});await page.waitForTimeout(100);
+    assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),`overflow at ${width}`);
+    if(width===390)await page.screenshot({path:'outputs/practice-player-mobile.png'});
+  }
+  await page.screenshot({path:'outputs/practice-site.png',fullPage:true});
+  await page.goto(`http://127.0.0.1:${server.address().port}/?api=cloud#/s/fake-key123/space/duet-a1/song/example`);
+  await page.getByRole('button',{name:'Изменить текст',exact:true}).click();
+  await page.locator('.lyrics-edit:not(.loading)').first().waitFor();
+  await page.getByRole('textbox',{name:'Перевод песни…',exact:true}).fill('Наш общий перевод');
+  await page.getByRole('button',{name:'Сохранить текст',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('.editor-inner'));
+  const shared=calls.find(c=>c.action==='editSong');assert.equal(shared.folder,'group');assert.equal(shared.patch.translation,'Наш общий перевод');assert.equal(shared.patch.notes,undefined);assert.equal(shared.expectedPatch.translation,'Перевод дуэта');
+  await page.goto(`http://127.0.0.1:${server.address().port}/?api=cloud#/s/fake-key123/song/example`);
+  await page.getByRole('button',{name:'Изменить',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.lyrics-edit')?.contentEditable==='true');
+  await page.getByRole('textbox',{name:'Вставьте сюда текст песни…',exact:true}).fill('Новая общая строка');
+  await page.locator('.notes-edit').fill('Общая заметка преподавателя и ученика');
+  await page.getByRole('button',{name:'Сохранить всё',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('.editor-inner'));
+  const ownText=calls.find(c=>c.action==='saveLyrics');assert.equal(ownText.expectedModified,'2026-10-23');
+  const ownNote=calls.find(c=>c.action==='editSong'&&c.folder==='test');assert.equal(ownNote.patch.notes,'Общая заметка преподавателя и ученика');assert.equal(ownNote.expectedPatch.notes,'');
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({published,timingFormatting:true,collapseRetainsDraft:true,stickySeek:true,preciseSave:true,pitchControls:true,oldAndPrettyRoutes:true,sharedTranslation:true,responsive:true,errors}));
+}finally{await browser.close();server.close();}

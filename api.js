@@ -1,11 +1,14 @@
 // Requests to the private Selectel API.
-import { FUNCTION_URL, GOOGLE_RESERVE_URL } from './config.js?v=selectel1';
+import { FUNCTION_URL, GOOGLE_RESERVE_URL } from './config.js?v=domain1';
+import {sameOriginServiceUrl} from './service-url.js?v=domain1';
 import { createReserveClient } from './reserve.js?v=reserve1';
 
 // На своём компьютере (node server.js) посредник работает по адресу /api.
 const ENDPOINT = ['localhost', '127.0.0.1'].includes(location.hostname) && !location.search.includes('api=cloud') ? '/api' : FUNCTION_URL;
 
 let accessKey = '';
+let accountCsrf = '';
+export const setAccountCsrf = value => { accountCsrf = typeof value === 'string' ? value : ''; };
 let reserveMode = false;
 const reserve = GOOGLE_RESERVE_URL ? createReserveClient({endpoint: GOOGLE_RESERVE_URL}) : null;
 const reserveUrls = new Map();
@@ -49,14 +52,17 @@ async function callOnce(action, params) {
     // text/plain — «простой» запрос, браузеру не нужна предварительная проверка.
     r = await fetch(ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      headers: { 'Content-Type': 'text/plain;charset=utf-8', ...(accountCsrf ? {'X-CSRF-Token':accountCsrf} : {}) },
+      credentials: 'same-origin',
       body: JSON.stringify({ action, key: accessKey, ...params }),
       // A teacher's library reads metadata for every pupil; a cold cloud
       // function can take longer than a single file-link request.
-      signal: AbortSignal.timeout(action === 'library' ? 25000 : 10000),
+      signal: AbortSignal.timeout(['renderAudio','waveform'].includes(action) ? 180000 : action === 'library' ? 25000 : 10000),
     });
   } catch {
-    throw new Error('Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
+    throw new Error(action==='renderAudio'
+      ? 'Не удалось дождаться обработки. Она ещё может продолжаться; обновите список песен перед повторным добавлением версии.'
+      : 'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
   }
   const data = await r.json().catch(() => {
     const error = new Error('Сервер вернул неверный ответ'); error.status = 502; throw error;
@@ -64,8 +70,13 @@ async function callOnce(action, params) {
   if (!r.ok) {
     const err = new Error(data.error || `Ошибка сервера (${r.status})`);
     err.status = r.status;
+    if (typeof data.code === 'string') err.code = data.code;
+    const retryAfter=Number(r.headers?.get('Retry-After'));
+    if(Number.isFinite(retryAfter)&&retryAfter>0){err.retryAfter=retryAfter;err.message+=` Повторите через ${Math.ceil(retryAfter)} сек.`;}
+    if (data.code === 'PERSONAL_ACCESS_REQUIRED') { err.code = data.code; if(typeof data.spaceId==='string')err.spaceId=data.spaceId; }
     throw err;
   }
+  if(typeof data.href==='string')data.href=sameOriginServiceUrl(data.href,location.origin);
   return data;
 }
 
@@ -108,12 +119,19 @@ export async function fileText(folder, name) {
 
 // Загрузка файла прямо на Диск, с прогрессом (0…1).
 export async function uploadFile(folder, name, file, onProgress) {
+  if(!Number.isSafeInteger(file.size)||file.size<0||file.size>1073741824)throw new Error('Размер файла не должен превышать 1 ГБ.');
   const { href } = await call('uploadUrl', { folder, name });
   await new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', href);
     xhr.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
-    xhr.onload = () => (xhr.status < 300 ? resolve() : reject(new Error(`Диск не принял файл (${xhr.status})`)));
+    xhr.onload = () => {
+      if(xhr.status>=200&&xhr.status<300)return resolve();
+      let value={};try{value=JSON.parse(xhr.responseText);}catch{/* Provider/network response. */}
+      const error=new Error(value.error||`Файл не принят (${xhr.status})`);error.status=xhr.status;error.code=value.code;
+      const retry=Number(xhr.getResponseHeader('Retry-After'));if(retry>0)error.message+=` Повторите через ${Math.ceil(retry)} сек.`;
+      reject(error);
+    };
     xhr.onerror = () => reject(new Error('Загрузка прервалась. Проверьте интернет.'));
     xhr.send(file);
   });

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'text_colors.dart';
+
 // Read the existing TXT syntax from lyrics.js. No HTML evaluation or rewriting.
 class LyricRun {
   LyricRun(
@@ -143,6 +145,9 @@ class FormattedLyrics extends StatelessWidget {
       return Color(0xff000000 | int.parse(hex.substring(1), radix: 16));
     }
 
+    Color? background(LyricRun run) =>
+        customColor(run.highlight) ??
+        (run.marked ? const Color(0xfffff176) : null);
     return SelectableText.rich(
       TextSpan(
         children: [
@@ -157,10 +162,13 @@ class FormattedLyrics extends StatelessWidget {
                 decoration: run.underline
                     ? TextDecoration.underline
                     : TextDecoration.none,
-                backgroundColor:
-                    customColor(run.highlight) ??
-                    (run.marked ? Color(dark ? 0xff6b5d12 : 0xfffff176) : null),
-                color: customColor(run.color) ?? palette[run.color],
+                backgroundColor: background(run),
+                color: readableTextColor(
+                  customColor(run.color) ??
+                      palette[run.color] ??
+                      Theme.of(context).colorScheme.onSurface,
+                  background(run) ?? Theme.of(context).colorScheme.surface,
+                ),
               ),
             ),
         ],

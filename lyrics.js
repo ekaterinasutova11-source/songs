@@ -108,6 +108,19 @@ export function parseTimecode(value) {
   return seconds <= 86400 ? seconds : null;
 }
 
+export function parseCompactTimecode(value) {
+  const compact = String(value).trim().match(/^(\d{1,4}):(\d{2}):(\d{1,2})$/);
+  if (!compact) return parseTimecode(value);
+  const seconds = Number(compact[1]) * 60 + Number(compact[2]) + Number(compact[3]) / (compact[3].length === 1 ? 10 : 100);
+  return Number(compact[2]) < 60 && seconds <= 86400 ? seconds : null;
+}
+
+// Presentation only: the original precise value remains in the timing model.
+export function compactTimecode(seconds) {
+  const ticks = Math.max(0, Math.round(seconds * 100));
+  return `${Math.floor(ticks / 6000)}:${String(Math.floor(ticks / 100) % 60).padStart(2, '0')}:${String(ticks % 100).padStart(2, '0')}`;
+}
+
 export function formatTimecode(seconds) {
   const millis = Math.max(0, Math.round(seconds * 1000));
   const minutes = Math.floor(millis / 60000);
@@ -115,10 +128,10 @@ export function formatTimecode(seconds) {
   return `${minutes}:${remainder}`.replace(/\.000$/, '');
 }
 
-export function validateTimings(timings, song, text) {
+export function validateTimings(timings, song, text, {allowAnyTrack = false} = {}) {
   const invalid = {valid: false, track: null, lines: [], reason: timings ? 'Текст или запись изменены. Настройте таймкоды заново.' : null};
   if (!timings || timings.version !== 1 || !Array.isArray(timings.lines) || !song.lyrics) return invalid;
-  const track = song.variants.find(v => v.kind === 'minus' && v.file.name === timings.track &&
+  const track = song.variants.find(v => (allowAnyTrack || v.kind === 'minus') && v.file.name === timings.track &&
     v.file.size === timings.trackSize && v.file.modified === timings.trackModified);
   if (!track || timings.lyrics !== song.lyrics.name || timings.lyricsModified !== song.lyrics.modified) return invalid;
   const rawLines = text.replace(/^\uFEFF/, '').split(/\r?\n/), seen = new Set();
@@ -128,6 +141,20 @@ export function validateTimings(timings, song, text) {
     seen.add(line.line);
   }
   return {valid: true, track, lines: timings.lines, reason: null};
+}
+
+// Per-track maps are additive: older clients keep the legacy primary binding.
+export function timingsForTrack(song, name = null) {
+  const meta = song.meta || {};
+  if (name) return meta.timingsByTrack?.[name] ?? (meta.timings?.track === name ? meta.timings : null);
+  return meta.timings ?? Object.values(meta.timingsByTrack || {})[0] ?? null;
+}
+
+export function activeTimedLine(lines, seconds) {
+  if (!Number.isFinite(seconds)) return null;
+  let found = null;
+  for (const line of lines) if (line.seconds <= seconds && (!found || line.seconds > found.seconds || line.seconds === found.seconds && line.line > found.line)) found = line;
+  return found?.line ?? null;
 }
 
 // ---------- Редактор → разметка ----------

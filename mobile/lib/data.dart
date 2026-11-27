@@ -2,10 +2,100 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
-const serverOrigin = 'https://135.106.183.211';
+// The stable named HTTPS endpoint is shared with the website. Personal links
+// containing the legacy IP remain valid; access keys and ticket signatures do
+// not depend on the hostname.
+const serverOrigin = 'https://sadzvuka.ru';
+const maxUploadBytes = 1073741824;
+void validateUploadSize(int size) {
+  if (size < 1 || size > maxUploadBytes) {
+    throw const ApiFailure(413, 'Допустим файл до 1 ГБ.');
+  }
+}
+
+List<double> decodeBeatGrid(Object? value) {
+  final result = <double>[];
+  if (value is String) {
+    if (value.length >= 20000 || !RegExp(r'^-?\d+(,-?\d+)*$').hasMatch(value)) {
+      return result;
+    }
+    var milliseconds = 0;
+    for (final delta in value.split(',')) {
+      final number = int.tryParse(delta);
+      if (number == null) return [];
+      milliseconds += number;
+      if (milliseconds >= 0) result.add(milliseconds / 1000);
+    }
+  } else if (value is List) {
+    for (final entry in value) {
+      if (entry is! num) return [];
+      result.add(entry.toDouble());
+    }
+  }
+  if (result.length > 20000) return [];
+  for (var i = 0; i < result.length; i++) {
+    if (!result[i].isFinite ||
+        result[i] < 0 ||
+        result[i] > 86400 ||
+        (i > 0 && result[i] <= result[i - 1])) {
+      return [];
+    }
+  }
+  return result;
+}
+
+String encodeBeatGrid(List<double> beats) {
+  if (decodeBeatGrid(beats).length != beats.length) {
+    throw const ApiFailure(400, 'Некорректная сетка долей.');
+  }
+  var previous = 0;
+  final result = beats
+      .map((time) {
+        final now = (time * 1000).round();
+        final delta = now - previous;
+        previous = now;
+        return delta;
+      })
+      .join(',');
+  if (result.length >= 20000) {
+    throw const ApiFailure(400, 'Сетка долей слишком длинная.');
+  }
+  return result;
+}
+
+bool trustedMaterialUri(Uri? uri, Set<String> paths) =>
+    uri != null &&
+    uri.scheme == 'https' &&
+    const {
+      '135.106.183.211',
+      'sadzvuka.ru',
+      'www.sadzvuka.ru',
+    }.contains(uri.host) &&
+    (!uri.hasPort || uri.port == 443) &&
+    uri.userInfo.isEmpty &&
+    uri.fragment.isEmpty &&
+    paths.contains(uri.path) &&
+    uri.queryParameters['token']?.isNotEmpty == true;
+
+Uri? canonicalMaterialUri(Uri? uri, Set<String> paths) {
+  if (!trustedMaterialUri(uri, paths)) return null;
+  // Validate BEFORE rewriting: never turn a foreign/HTTP/credentialed URL into
+  // a trusted destination. Uri.replace keeps the signed query encoding/order.
+  return uri!.replace(scheme: 'https', host: 'sadzvuka.ru', port: 443);
+}
+
+String pdfUploadName(String title, String original) {
+  final label = original
+      .replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'[()\\/:*?"<>|]'), ' ')
+      .trim();
+  return '$title (${label.isEmpty ? 'документ' : label.substring(0, label.length.clamp(0, 45))}).pdf';
+}
+
 String buildFileName(String title, String kind, String label, String ext) {
   final suffix = label.trim();
   if (kind == 'orig') {
@@ -22,7 +112,30 @@ class Session {
     this.folder,
     this.song,
     this.archive = false,
+    this.label,
+    this.sessionToken,
+    this.user,
+    this.mfaEnabled = false,
+    this.mfaRequired = false,
   });
+  final String? label;
+  final String? sessionToken;
+  final Map<String, dynamic>? user;
+  final bool mfaEnabled, mfaRequired;
+  bool get isAccount => sessionToken != null;
+  factory Session.account(
+    String token,
+    Map<String, dynamic> user, {
+    bool mfaEnabled = false,
+    bool mfaRequired = false,
+  }) => Session(
+    key: 'account:${user['id']}',
+    mode: user['role'] == 'teacher' ? 't' : 's',
+    sessionToken: token,
+    user: Map<String, dynamic>.unmodifiable(user),
+    mfaEnabled: mfaEnabled,
+    mfaRequired: mfaRequired,
+  );
   final String key;
   final String mode;
   final String? folder;
@@ -42,7 +155,9 @@ class Session {
           uri.scheme == 'https' &&
           uri.userInfo.isEmpty &&
           (!uri.hasPort || uri.port == 443) &&
-          ((uri.host == '135.106.183.211' &&
+          (((uri.host == '135.106.183.211' ||
+                      uri.host == 'sadzvuka.ru' ||
+                      uri.host == 'www.sadzvuka.ru') &&
                   (uri.path.isEmpty || uri.path == '/')) ||
               (uri.host == 'ekaterinasutova11-source.github.io' &&
                   (uri.path == '/songs/' || uri.path == '/songs')));
@@ -73,12 +188,32 @@ class Session {
 
   Map<String, dynamic> toJson() => {
     'key': key,
+    if (label != null) 'label': label,
     'mode': mode,
     if (folder != null) 'folder': folder,
     if (song != null) 'song': song,
     if (archive) 'archive': true,
+    if (isAccount) 'sessionToken': sessionToken,
+    if (isAccount) 'user': user,
+    if (isAccount) 'mfaEnabled': mfaEnabled,
+    if (isAccount) 'mfaRequired': mfaRequired,
   };
   factory Session.fromJson(Map<String, dynamic> json) {
+    if (json['sessionToken'] is String && json['user'] is Map) {
+      final token = json['sessionToken'] as String;
+      final user = Map<String, dynamic>.from(json['user'] as Map);
+      if (token.isEmpty ||
+          user['id'] is! String ||
+          !['teacher', 'student'].contains(user['role'])) {
+        throw const FormatException('Сохранённый вход недействителен.');
+      }
+      return Session.account(
+        token,
+        user,
+        mfaEnabled: json['mfaEnabled'] == true,
+        mfaRequired: json['mfaRequired'] == true,
+      );
+    }
     final key = json['key'];
     final mode = json['mode'];
     final folder = json['folder'];
@@ -97,6 +232,7 @@ class Session {
       folder: folder as String?,
       song: song as String?,
       archive: json['archive'] == true,
+      label: json['label'] is String ? json['label'] as String : null,
     );
   }
 }
@@ -185,6 +321,7 @@ class Song {
     required this.title,
     required this.variants,
     this.lyricsFile,
+    this.pdfs = const [],
     this.meta = const {},
     this.modified = '',
   });
@@ -192,6 +329,7 @@ class Song {
   final String title;
   final List<AudioVariant> variants;
   final SongFile? lyricsFile;
+  final List<SongFile> pdfs;
   final Map<String, dynamic> meta;
   final String modified;
 }
@@ -211,6 +349,40 @@ int _capitals(String text) => text.runes.where((rune) {
 String _labelOrder(String value) =>
     value.toLowerCase().replaceAll('ё', 'е\u0001');
 
+/// View sorting never mutates the saved personal order or the source list.
+List<Song> sortSongsForView(
+  Iterable<Song> songs, {
+  required String mode,
+  List<String> manualOrder = const [],
+}) {
+  int alphabet(Song a, Song b) {
+    final left = a.title.toLowerCase(), right = b.title.toLowerCase();
+    final value = left
+        .replaceAll('ё', 'е')
+        .compareTo(right.replaceAll('ё', 'е'));
+    if (value != 0) return value;
+    final original = left.compareTo(right);
+    return original != 0 ? original : a.key.compareTo(b.key);
+  }
+
+  final positions = {
+    for (var i = 0; i < manualOrder.length; i++) manualOrder[i]: i,
+  };
+  return [...songs]..sort((a, b) {
+    if (mode == 'alphabet') return alphabet(a, b);
+    if (mode == 'newest') {
+      final left = DateTime.tryParse(a.modified)?.millisecondsSinceEpoch ?? 0;
+      final right = DateTime.tryParse(b.modified)?.millisecondsSinceEpoch ?? 0;
+      final value = right.compareTo(left);
+      return value != 0 ? value : alphabet(a, b);
+    }
+    final value = (positions[a.key] ?? manualOrder.length).compareTo(
+      positions[b.key] ?? manualOrder.length,
+    );
+    return value != 0 ? value : alphabet(a, b);
+  });
+}
+
 List<Song> groupSongs(
   List<SongFile> files, {
   Map<String, dynamic> meta = const {},
@@ -219,8 +391,15 @@ List<Song> groupSongs(
   final variants = <String, List<AudioVariant>>{};
   final modified = <String, String>{};
   final lyrics = <String, SongFile>{};
+  final pdfs = <String, List<SongFile>>{};
   for (final file in files) {
-    if (_lyricsExt.hasMatch(file.name)) {
+    if (file.name.toLowerCase().endsWith('.pdf')) {
+      final title = parseFileName(file.name).title;
+      final key = songKey(title);
+      titles.putIfAbsent(key, () => title);
+      (pdfs[key] ??= []).add(file);
+      modified[key] = file.modified;
+    } else if (_lyricsExt.hasMatch(file.name)) {
       lyrics[songKey(file.name.replaceFirst(_lyricsExt, '').trim())] = file;
     } else if (_audioExt.hasMatch(file.name)) {
       final parsed = parseFileName(file.name);
@@ -261,6 +440,7 @@ List<Song> groupSongs(
           title: entry.value,
           variants: List.unmodifiable(audio),
           lyricsFile: lyrics[entry.key],
+          pdfs: List.unmodifiable(pdfs[entry.key] ?? <SongFile>[]),
           modified: modified[entry.key] ?? '',
           meta: songMeta is Map
               ? Map<String, dynamic>.from(songMeta)
@@ -275,6 +455,9 @@ class Student {
     required this.id,
     required this.name,
     this.kind = 'individual',
+    this.alias,
+    this.aliases = const [],
+    this.songOrder = const [],
     this.archivedAt,
     this.files = const [],
     this.meta = const {},
@@ -282,6 +465,9 @@ class Student {
   final String id;
   final String name;
   final String kind;
+  final String? alias;
+  final List<String> aliases;
+  final List<String> songOrder;
   String get kindLabel => switch (kind) {
     'duet' => 'Дуэт',
     'ensemble' => 'Ансамбль',
@@ -296,6 +482,9 @@ class Student {
     id: json['id'] as String,
     name: json['name'] as String,
     kind: json['kind'] as String? ?? 'individual',
+    alias: json['alias'] as String?,
+    aliases: List<String>.from(json['aliases'] as List? ?? []),
+    songOrder: List<String>.from(json['songOrder'] as List? ?? []),
     archivedAt: json['archivedAt'] as String?,
     files: (json['files'] as List? ?? [])
         .map(
@@ -307,14 +496,29 @@ class Student {
 }
 
 class Library {
-  const Library({required this.role, required this.students, this.ownId});
+  const Library({
+    required this.role,
+    required this.students,
+    this.ownId,
+    this.preferences = const {},
+    this.account,
+    this.ownIds = const [],
+  });
   final String role;
   final List<Student> students;
   final String? ownId;
+  final Map<String, dynamic> preferences;
+  final Map<String, dynamic>? account;
+  final List<String> ownIds;
   String? get personalSpaceId => ownId ?? students.firstOrNull?.id;
   factory Library.fromJson(Map<String, dynamic> json) => Library(
     role: json['role'] as String,
+    preferences: Map<String, dynamic>.from(json['preferences'] as Map? ?? {}),
     ownId: json['ownId'] as String?,
+    account: json['account'] is Map
+        ? Map<String, dynamic>.from(json['account'] as Map)
+        : null,
+    ownIds: List<String>.from(json['ownIds'] as List? ?? []),
     students: (json['students'] as List)
         .map(
           (student) =>
@@ -325,7 +529,16 @@ class Library {
 }
 
 class ApiFailure implements Exception {
-  const ApiFailure(this.status, this.message);
+  const ApiFailure(
+    this.status,
+    this.message, {
+    this.code,
+    this.spaceId,
+    this.retryAfter,
+  });
+  final int? retryAfter;
+  final String? code;
+  final String? spaceId;
   final int status;
   final String message;
   @override
@@ -338,6 +551,7 @@ ApiFailure _httpFailure(int status) => ApiFailure(status, switch (status) {
   404 => 'Материал больше не найден. Обновите список песен.',
   400 => 'Проверьте введённые данные и название.',
   409 => 'Материалы уже изменились или такое название существует. Обновите список перед повтором.',
+  429 => 'Слишком много запросов. Подождите перед повтором.',
   _ => 'Сервер временно недоступен. Попробуйте ещё раз.',
 });
 
@@ -345,20 +559,112 @@ class SongsApi {
   SongsApi({http.Client? client}) : _client = client ?? http.Client();
   final http.Client _client;
   static const _timeout = Duration(seconds: 25);
+  static const _transportDiagnostics = bool.fromEnvironment(
+    'SONGS_TRANSPORT_DIAGNOSTICS',
+    defaultValue: false,
+  );
+  int _diagnosticSequence = 0;
 
-  Future<http.Response> _send(http.Request request) async {
+  ApiFailure responseFailure(http.BaseResponse response) {
+    if (response is http.Response && response.statusCode == 403) {
+      try {
+        final value = jsonDecode(utf8.decode(response.bodyBytes));
+        if (value is Map && value['code'] == 'MFA_INVALID') {
+          return const ApiFailure(
+            403,
+            'Код не подошёл или уже использован. Введите новый код.',
+            code: 'MFA_INVALID',
+          );
+        }
+        if (value is Map && value['code'] == 'MFA_REQUIRED') {
+          return const ApiFailure(
+            403,
+            'Подтвердите вход кодом двухэтапной защиты.',
+            code: 'MFA_REQUIRED',
+          );
+        }
+      } catch (_) {}
+    }
+    if (response.statusCode == 429) {
+      final seconds = int.tryParse(response.headers['retry-after'] ?? '');
+      return ApiFailure(
+        429,
+        seconds == null
+            ? 'Слишком много запросов. Подождите перед повтором.'
+            : 'Слишком много запросов. Повторите через $seconds с.',
+        retryAfter: seconds,
+      );
+    }
+    return _httpFailure(response.statusCode);
+  }
+
+  Future<Map<String, dynamic>> auth(
+    String path, {
+    Map<String, dynamic>? body,
+    Session? session,
+  }) async {
+    if (!RegExp(r'^/auth/[a-zA-Z0-9/_-]+$').hasMatch(path)) {
+      throw const ApiFailure(400, 'Недопустимый запрос входа.');
+    }
+    final request = http.Request(
+      body == null ? 'GET' : 'POST',
+      Uri.parse('$serverOrigin$path'),
+    )..headers['Content-Type'] = 'application/json';
+    if (session?.sessionToken != null) {
+      request.headers['Authorization'] = 'Bearer ${session!.sessionToken}';
+    }
+    if (body != null) request.body = jsonEncode(body);
+    final response = await _send(request, operation: 'auth');
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw responseFailure(response);
+    }
+    try {
+      return Map<String, dynamic>.from(
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map,
+      );
+    } catch (_) {
+      throw const ApiFailure(502, 'Не удалось прочитать ответ сервера.');
+    }
+  }
+
+  Future<http.Response> _send(
+    http.Request request, {
+    Duration timeout = _timeout,
+    String operation = 'material',
+  }) async {
     request.followRedirects = false;
+    final sequence = ++_diagnosticSequence;
+    final elapsed = Stopwatch()..start();
+    void trace(String stage) {
+      if (!_transportDiagnostics) return;
+      // Never log a URI, query, headers, body, filename or exception message.
+      // Only fixed transport stages, owned host and response measurements.
+      debugPrint(
+        '[Songs transport] id=$sequence operation=$operation '
+        'method=${request.method} host=${request.url.host} '
+        'stage=$stage elapsedMs=${elapsed.elapsedMilliseconds}',
+      );
+    }
+
+    trace('start');
     try {
       return await (() async {
         final response = await _client.send(request);
-        return http.Response.fromStream(response);
-      })().timeout(_timeout);
+        trace('headers status=${response.statusCode}');
+        final complete = await http.Response.fromStream(response);
+        trace(
+          'complete status=${complete.statusCode} bytes=${complete.bodyBytes.length}',
+        );
+        return complete;
+      })().timeout(timeout);
     } on TimeoutException {
+      trace('timeout');
       throw const ApiFailure(
         0,
         'Сервер не ответил вовремя. Проверьте подключение.',
       );
-    } catch (_) {
+    } catch (failure) {
+      trace('failure type=${failure.runtimeType}');
       throw const ApiFailure(0, 'Не удалось подключиться. Проверьте интернет.');
     }
   }
@@ -370,13 +676,62 @@ class SongsApi {
   ]) async {
     final request = http.Request('POST', Uri.parse('$serverOrigin/api'))
       ..headers['Content-Type'] = 'text/plain; charset=utf-8'
-      ..body = jsonEncode({'action': action, 'key': session.key, ...params});
-    final response = await _send(request);
-    if (response.statusCode != 200) throw _httpFailure(response.statusCode);
+      ..body = jsonEncode({
+        'action': action,
+        if (!session.isAccount) 'key': session.key,
+        ...params,
+      });
+    if (session.isAccount) {
+      request.headers['Authorization'] = 'Bearer ${session.sessionToken}';
+    }
+    final response = await _send(
+      request,
+      operation: RegExp(r'^[A-Za-z][A-Za-z0-9]*$').hasMatch(action)
+          ? 'api:$action'
+          : 'api:other',
+      timeout: action == 'renderAudio' || action == 'waveform'
+          ? const Duration(seconds: 180)
+          : _timeout,
+    );
+    if (response.statusCode != 200) {
+      if (response.statusCode == 403) {
+        try {
+          final failure = jsonDecode(utf8.decode(response.bodyBytes));
+          if (failure is Map && failure['code'] == 'PERSONAL_ACCESS_REQUIRED') {
+            throw ApiFailure(
+              403,
+              'Откройте свою личную ссылку, чтобы войти в группу.',
+              code: 'PERSONAL_ACCESS_REQUIRED',
+              spaceId: failure['spaceId'] is String
+                  ? failure['spaceId'] as String
+                  : null,
+            );
+          }
+        } on ApiFailure {
+          rethrow;
+        } catch (_) {
+          /* Generic safe error below. */
+        }
+      }
+      throw responseFailure(response);
+    }
     try {
       final json = jsonDecode(utf8.decode(response.bodyBytes));
       if (json is! Map<String, dynamic> || json.containsKey('error')) {
         throw const FormatException();
+      }
+      if (json['href'] is String &&
+          const {'url', 'uploadUrl', 'renderAudio'}.contains(action)) {
+        final uri = canonicalMaterialUri(
+          Uri.tryParse(json['href'] as String),
+          action == 'url'
+              ? {'/media'}
+              : action == 'uploadUrl'
+              ? {'/upload'}
+              : {'/media', '/rendered'},
+        );
+        if (uri == null) throw const FormatException();
+        json['href'] = uri.toString();
       }
       return json;
     } catch (_) {
@@ -394,7 +749,15 @@ class SongsApi {
       if (library.role != (session.isTeacher ? 'teacher' : 'student')) {
         throw const FormatException();
       }
-      if (!session.isTeacher) {
+      if (session.isAccount &&
+          (library.students.map((s) => s.id).toSet().length !=
+                  library.students.length ||
+              library.students.any(
+                (s) => !['individual', 'duet', 'ensemble'].contains(s.kind),
+              ))) {
+        throw const FormatException();
+      }
+      if (!session.isTeacher && !session.isAccount) {
         final ownId = library.personalSpaceId;
         if (library.students.isEmpty ||
             (library.students.length > 1 && library.ownId == null) ||
@@ -416,6 +779,70 @@ class SongsApi {
         'Не удалось прочитать библиотеку. Обновите страницу.',
       );
     }
+  }
+
+  Future<void> setSongOrder(
+    Session session,
+    String folder,
+    List<String> order,
+  ) async {
+    await _call(session, 'setSongOrder', {'folder': folder, 'order': order});
+  }
+
+  Future<void> setReadingFont(Session session, String font) async {
+    await _call(session, 'setPreferences', {'readingFont': font});
+  }
+
+  Future<Map<String, dynamic>> spaceLink(Session session, String folder) =>
+      _call(session, 'spaceLink', {'folder': folder});
+  Future<Map<String, dynamic>> accountAction(
+    Session session,
+    String action, [
+    Map<String, dynamic> params = const {},
+  ]) => _call(session, action, params);
+  Future<void> saveTonality(
+    Session session,
+    String folder,
+    String song,
+    String name,
+    Map<String, dynamic> key,
+  ) async {
+    await _call(session, 'saveMeta', {
+      'folder': folder,
+      'song': song,
+      'patch': {
+        'tonality': {name: key},
+      },
+    });
+  }
+
+  Future<Map<String, dynamic>> waveform(
+    Session session,
+    String folder,
+    String name,
+  ) => _call(session, 'waveform', {'folder': folder, 'name': name});
+  Future<Map<String, dynamic>> renderAudio(
+    Session session,
+    String folder,
+    String name,
+    int semitones,
+    double speed, {
+    bool publish = false,
+  }) => _call(session, 'renderAudio', {
+    'folder': folder,
+    'name': name,
+    'semitones': semitones,
+    'speed': speed,
+    'publish': publish,
+  });
+  Future<Uint8List> downloadRendered(Uri uri) async {
+    final canonical = canonicalMaterialUri(uri, {'/media', '/rendered'});
+    if (canonical == null) {
+      throw const ApiFailure(400, 'Неподдерживаемый адрес записи.');
+    }
+    final response = await _send(http.Request('GET', canonical));
+    if (response.statusCode != 200) throw responseFailure(response);
+    return response.bodyBytes;
   }
 
   Future<void> createStudent(Session session, String name) async {
@@ -469,12 +896,68 @@ class SongsApi {
     Session session,
     String folder,
     String song,
-    Map<String, dynamic>? timings,
-  ) async {
+    Map<String, dynamic>? timings, {
+    Object? expectedTimings,
+    String? track,
+    Object? expectedTrackTimings,
+  }) async {
     await _call(session, 'saveTimings', {
       'folder': folder,
       'song': song,
       'timings': timings,
+      'expectedTimings': expectedTimings,
+      'track': ?track,
+      if (track != null) 'expectedTrackTimings': expectedTrackTimings,
+    });
+  }
+
+  Future<void> saveImpulse(
+    Session session,
+    String folder,
+    String song,
+    String value,
+  ) async {
+    final impulse = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (impulse.isEmpty ||
+        impulse.length > 40 ||
+        impulse.split(' ').length > 2) {
+      throw const ApiFailure(
+        400,
+        'Импульс — одно существительное или максимум два слова.',
+      );
+    }
+    await _call(session, 'saveMeta', {
+      'folder': folder,
+      'song': song,
+      'patch': {'impulse': impulse},
+    });
+  }
+
+  Future<void> saveTempo(
+    Session session,
+    String folder,
+    String song,
+    String name,
+    Map<String, dynamic> tempo,
+  ) async {
+    if (!session.isTeacher) {
+      throw const ApiFailure(
+        403,
+        'Темп для пространства сохраняет преподаватель.',
+      );
+    }
+    await _call(session, 'saveMeta', {
+      'folder': folder,
+      'song': song,
+      'patch': {
+        'tempo': {
+          name: {
+            ...tempo,
+            if (tempo['beats'] is List)
+              'beats': encodeBeatGrid(decodeBeatGrid(tempo['beats'])),
+          },
+        },
+      },
     });
   }
 
@@ -499,7 +982,7 @@ class SongsApi {
     final response = await _client
         .send(request)
         .timeout(const Duration(seconds: 30));
-    if (response.statusCode != 200) throw _httpFailure(response.statusCode);
+    if (response.statusCode != 200) throw responseFailure(response);
     if ((response.contentLength ?? 0) > 268435456) {
       throw const ApiFailure(413, 'Файл слишком большой для скачивания.');
     }
@@ -536,9 +1019,7 @@ class SongsApi {
     if (!session.isTeacher) {
       throw const ApiFailure(403, 'Аудиофайлы меняет преподаватель.');
     }
-    if (bytes.isEmpty || bytes.length > 268435456) {
-      throw const ApiFailure(413, 'Допустим файл до 256 МБ.');
-    }
+    validateUploadSize(bytes.length);
     final ticket = await _call(session, 'uploadUrl', {
       'folder': folder,
       'name': name,
@@ -548,23 +1029,20 @@ class SongsApi {
       throw const ApiFailure(403, 'Вход изменился.');
     }
     final uri = Uri.tryParse(ticket['href'] as String? ?? '');
-    if (uri == null ||
-        uri.origin != serverOrigin ||
-        uri.path != '/upload' ||
-        uri.userInfo.isNotEmpty) {
+    if (!trustedMaterialUri(uri, {'/upload'})) {
       throw const ApiFailure(
         502,
         'Не удалось получить безопасный адрес загрузки.',
       );
     }
-    final request = http.Request('PUT', uri)
+    final request = http.Request('PUT', uri!)
       ..followRedirects = false
       ..bodyBytes = bytes;
     final response = await _client
         .send(request)
         .timeout(const Duration(minutes: 3));
     await response.stream.drain<void>();
-    if (response.statusCode != 200) throw _httpFailure(response.statusCode);
+    if (response.statusCode != 200) throw responseFailure(response);
   }
 
   Future<Uri> mediaUrl(Session session, String folder, String name) async {
@@ -572,26 +1050,19 @@ class SongsApi {
     final uri = json['href'] is String
         ? Uri.tryParse(json['href'] as String)
         : null;
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host != '135.106.183.211' ||
-        (uri.hasPort && uri.port != 443) ||
-        uri.userInfo.isNotEmpty ||
-        uri.path != '/media' ||
-        uri.fragment.isNotEmpty ||
-        uri.queryParameters['token']?.isNotEmpty != true) {
+    if (!trustedMaterialUri(uri, {'/media'})) {
       throw const ApiFailure(
         502,
         'Не удалось получить безопасную ссылку на материал.',
       );
     }
-    return uri;
+    return uri!;
   }
 
   Future<String> lyrics(Session session, String folder, SongFile file) async {
     final uri = await mediaUrl(session, folder, file.name);
     final response = await _send(http.Request('GET', uri));
-    if (response.statusCode != 200) throw _httpFailure(response.statusCode);
+    if (response.statusCode != 200) throw responseFailure(response);
     if (response.bodyBytes.length > 1048576) {
       throw const ApiFailure(413, 'Текст слишком большой для просмотра.');
     }

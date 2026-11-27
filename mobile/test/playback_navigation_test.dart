@@ -65,7 +65,8 @@ void main() {
       );
       await tester.pumpWidget(SongsApp(api: api, store: store, player: player));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Метроном к записи'), findsOneWidget);
+      expect(find.byTooltip('Метроном к записи'), findsNothing);
+      expect(find.byTooltip('Работа с треком'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Второй ученик'),
         100,

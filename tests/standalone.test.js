@@ -105,3 +105,24 @@ test('synthesizes every pattern instrument with valid envelopes and cancels it o
   assert.ok(metro.noise.duration >= 0.32);
   metro.stop(); assert.equal(metro.pending.size, 0);
 });
+
+test('standalone accent distinguishes the first audible slot and toggles without restarting the grid',()=>{
+ const {metro,ctx}=setup();const heard=[];
+ const original=ctx.createOscillator;ctx.createOscillator=()=>{const node=original();const start=node.start;node.start=t=>{heard.push({when:t,frequency:node.frequency.value});start(t);};return node;};
+ metro.setBeatMask([true,true,true]);
+ try{
+  metro.start();const offset=metro.offset;
+  for(const time of [10.5,11,11.5]){ctx.currentTime=time;metro.schedule();}
+  assert.deepEqual(heard.map(x=>x.frequency),[1800,1300,1300,1800]);
+  metro.setAccent(false);assert.equal(metro.on,true);assert.equal(metro.offset,offset);
+  for(const time of [12,12.5,13]){ctx.currentTime=time;metro.schedule();}
+  assert(heard.slice(4).every(x=>x.frequency===1300));
+  assert.equal(new Set(heard.map(x=>x.when)).size,heard.length);
+  assert.throws(()=>metro.setAccent('yes'),TypeError);
+ }finally{metro.stop();}
+});
+
+test('muting the first slot never transfers its accent to the second slot',()=>{
+ const {metro,ctx}=setup();const flags=[];metro.click=(when,accent)=>flags.push(accent);metro.setBeatMask([false,true,true]);
+ try{metro.start();for(const time of [10.5,11,11.5,12]){ctx.currentTime=time;metro.schedule();}assert(flags.length>0);assert(flags.every(x=>x===false));}finally{metro.stop();}
+});

@@ -1,5 +1,6 @@
 // Private file API hosted on Selectel. Existing hash routes and access keys are unchanged.
-export const FUNCTION_URL = 'https://135.106.183.211/api';
+import {serviceEndpoint} from './service-url.js?v=domain1';
+export const FUNCTION_URL = serviceEndpoint(globalThis.location?.origin);
 
 // Backups are independent restic snapshots; never fall back to an outdated library.
 export const GOOGLE_RESERVE_URL = '';

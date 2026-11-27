@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { groupSongs, retitleFileName, songKey } from '../parse.js';
 import { HttpError, existingName, cleanName } from './local-store.mjs';
+import { renameTrackMetadata } from './track-metadata.mjs';
 
 export function renameSong(store, folder, body) {
   const data = store.folderData(folder.id);
@@ -9,7 +11,7 @@ export function renameSong(store, folder, body) {
   const title = cleanName(body.name), key = songKey(title);
   if (['__proto__','constructor','prototype'].includes(key)) throw new HttpError(400, 'Выберите другое название песни');
   if (data.meta[key] && key !== song.key || groupSongs(data.files).some(s => s.key === key && s.key !== song.key)) throw new HttpError(409, 'Песня с таким названием уже есть');
-  const names = [...song.variants.map(v => v.file.name), ...(song.lyrics ? [song.lyrics.name] : [])];
+  const names = [...song.variants.map(v => v.file.name), ...(song.lyrics ? [song.lyrics.name] : []), ...(song.pdfs || []).map(file=>file.name)];
   const changes = names.map(name => [name, existingName(retitleFileName(name, title))]);
   for (const [before, after] of changes) if (before !== after && data.files.some(f => f.name === after)) throw new HttpError(409, 'Файл с таким названием уже есть');
   for (const [before, after] of changes) {
@@ -19,13 +21,7 @@ export function renameSong(store, folder, body) {
   const meta = store.meta(folder.id); meta.songs ??= {};
   if (meta.songs[song.key]) {
     const entry = meta.songs[song.key];
-    if (entry.tempo) for (const [before, after] of changes) {
-      if (before !== after && entry.tempo[before]) { entry.tempo[after] = entry.tempo[before]; delete entry.tempo[before]; }
-    }
-    if (entry.timings) {
-      entry.timings.track = changes.find(([name]) => name === entry.timings.track)?.[1] ?? entry.timings.track;
-      entry.timings.lyrics = changes.find(([name]) => name === entry.timings.lyrics)?.[1] ?? entry.timings.lyrics;
-    }
+    renameTrackMetadata(entry,changes,store.folderData(folder.id).files);
     delete meta.songs[song.key]; meta.songs[key] = entry;
     store.saveMeta(folder.id, meta);
   }
@@ -54,10 +50,15 @@ export function saveTimings(store, folder, body) {
   const meta = store.meta(folder.id);
   meta.songs ??= {};
   const entry = meta.songs[body.song] || {};
+  if(body.expectedTimings!==undefined&&!isDeepStrictEqual(body.expectedTimings,entry.timings??null))throw new HttpError(409,'Таймкоды уже изменились. Обновите песню перед сохранением');
+  const selected=body.track===undefined?body.timings?.track??entry.timings?.track:existingName(body.track);
+  if(body.expectedTrackTimings!==undefined&&!isDeepStrictEqual(body.expectedTrackTimings,entry.timingsByTrack?.[selected]??null))throw new HttpError(409,'Таймкоды этой записи уже изменились. Обновите песню');
   if (body.timings === null) {
-    delete entry.timings;
+    if(entry.timingsByTrack&&selected)delete entry.timingsByTrack[selected];
+    if(!selected||entry.timings?.track===selected)delete entry.timings;
   } else {
     const value = body.timings;
+    if(body.track!==undefined&&value?.track!==selected)throw new HttpError(400,'Выберите одну минусовку');
     if (!value || value.version !== 1 || !song.lyrics || !Array.isArray(value.lines) || value.lines.length > 4000) throw new HttpError(400, 'Некорректные таймкоды');
     const track = song.variants.find(variant => variant.kind === 'minus' && variant.file.name === value.track)?.file;
     if (!track || track.size !== value.trackSize || track.modified !== value.trackModified ||
@@ -72,8 +73,11 @@ export function saveTimings(store, folder, body) {
       seen.add(line.line);
       return {line: line.line, seconds: Math.round(line.seconds * 1000) / 1000, text: line.text};
     }).sort((a, b) => a.line - b.line);
+    entry.timingsByTrack??={};
+    if(entry.timings)entry.timingsByTrack[entry.timings.track]??=entry.timings;
     entry.timings = {version: 1, track: track.name, trackSize: track.size, trackModified: track.modified,
       lyrics: song.lyrics.name, lyricsModified: song.lyrics.modified, lines};
+    entry.timingsByTrack[track.name]=entry.timings;
   }
   meta.songs[body.song] = entry;
   store.saveMeta(folder.id, meta);

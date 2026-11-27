@@ -68,8 +68,8 @@ void main() {
     await tester.pump();
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    expect(find.text('Выйти без сохранения таймкодов?'), findsOneWidget);
-    await tester.tap(find.text('Продолжить'));
+    expect(find.text('Открыть'), findsOneWidget);
+    await tester.tap(find.text('Открыть'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField).first).controller!.text,
@@ -159,7 +159,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('2:33.250'));
+    await tester.tap(find.text('2:33:25'));
     await tester.pump();
     expect(selected, 'Demo -.mp3');
     expect(position, 153.25);
@@ -175,6 +175,6 @@ void main() {
       ),
     );
     expect(find.textContaining('Обновите таймкоды'), findsOneWidget);
-    expect(find.text('2:33.250'), findsNothing);
+    expect(find.text('2:33:25'), findsNothing);
   });
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseRoute, studentPath, songPath, selectStudentSpace, canEditSpace} from '../navigation.js';
+import {parseRoute, studentPath, songPath, selectStudentSpace, canEditSpace, rememberPersonalAccount} from '../navigation.js';
 
 test('existing pupil and teacher links still open the repertoire', () => {
   assert.deepEqual(parseRoute('#/s/abcdefgh1234'),{mode:'s',key:'abcdefgh1234',folder:null,song:null});
@@ -51,4 +51,23 @@ test('group members get no editing controls, own personal editing remains', () =
   assert.equal(canEditSpace('student', 'group', group), false);
   assert.equal(canEditSpace('student', 'other', own), false);
   assert.equal(canEditSpace('teacher', null, group), true);
+});
+
+test('personal account history preserves separate identities without merging spaces',()=>{
+  const first={key:'personal-key-one',ownId:'one',name:'First'};
+  const second={key:'personal-key-two',ownId:'two',name:'Second'};
+  let saved=rememberPersonalAccount([],first);saved=rememberPersonalAccount(saved,second);
+  assert.deepEqual(saved,[second,first]);
+  assert.deepEqual(rememberPersonalAccount(saved,{...first,name:'Updated'}),[{...first,name:'Updated'},second]);
+  assert.deepEqual(rememberPersonalAccount(saved,{key:'legacy-group'}),saved);
+  assert.deepEqual(rememberPersonalAccount('corrupt',null),[]);
+});
+
+test('keyless account/settings/invite/space routes preserve songs and never serialize account marker',()=>{
+ const marker='@account:fixture';
+ assert.equal(studentPath('teacher',marker,'folder',null,'pretty-space'),'#/space/pretty-space');
+ const p=songPath('student',marker,'two','Текст / 1','one','alias-two');assert.equal(p.includes(marker),false);assert.deepEqual(parseRoute(p),{mode:'a',key:null,folder:'alias-two',song:'Текст / 1'});
+ assert.equal(parseRoute('#/account/settings').view,'settings');assert.equal(parseRoute('#/account/access').view,'access');assert.equal(parseRoute('#/account/archive').archive,true);
+ assert.equal(parseRoute('#/invite/fixture-code-123456').invitationCode,'fixture-code-123456');assert.equal(parseRoute('#/space/%ZZ'),null);
+ assert.equal(canEditSpace('student','one',{id:'two',kind:'individual'},['one','two']),true);assert.equal(canEditSpace('student','one',{id:'g',kind:'duet'},['one','two']),false);
 });

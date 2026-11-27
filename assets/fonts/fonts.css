@@ -1,5 +1,12 @@
 /* Self-hosted Google Fonts; see font-specific OFL licenses. */
 @font-face {
+  font-family: 'Lora';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./lora-variable.ttf) format('truetype');
+}
+@font-face {
   font-family: 'Cormorant Garamond';
   font-style: italic;
   font-weight: 500;

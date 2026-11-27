@@ -69,7 +69,7 @@ class MetronomeService : Service() {
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Songs:Metronome")
             .apply { setReferenceCounted(false); acquire() }
         engine = MetronomeEngine(MetronomeBridge.settings,
-            onBeat = { beat, frame -> MetronomeBridge.emitBeat(beat, frame, token) },
+            onBeat = { beat, frame, revision -> MetronomeBridge.emitBeat(beat, frame, token, revision) },
             onError = { main.post {
                 if (token == MetronomeBridge.generation.get()) {
                     MetronomeBridge.stop(this)

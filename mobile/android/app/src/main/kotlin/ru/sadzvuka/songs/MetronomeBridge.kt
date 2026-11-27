@@ -27,7 +27,15 @@ object MetronomeBridge {
             activeBeats = mask, volume = (data["volume"] as? Number)?.toDouble() ?: .6,
             accent = data["accent"] as? Boolean ?: true,
             pattern = data["pattern"] as? String ?: "click",
-            isTeacher = data["isTeacher"] as? Boolean ?: false
+            isTeacher = data["isTeacher"] as? Boolean ?: false,
+            effectiveBpm = (data["effectiveBpm"] as? Number)?.toDouble(),
+            trackBeats = (data["trackBeats"] as? List<*>)?.map { (it as? Number)?.toDouble() ?: throw IllegalArgumentException("trackBeats") } ?: emptyList(),
+            trackPosition = (data["trackPosition"] as? Number)?.toDouble() ?: 0.0,
+            playbackSpeed = (data["playbackSpeed"] as? Number)?.toDouble() ?: 1.0,
+            phaseBeats = (data["phaseBeats"] as? Number)?.toDouble() ?: 0.0,
+            phaseRevision = (data["phaseRevision"] as? Number)?.toLong() ?: 0,
+            phaseAtNanos = if (((data["phaseRevision"] as? Number)?.toLong() ?: 0) == settings.phaseRevision)
+                settings.phaseAtNanos else System.nanoTime()
         )
     }
 
@@ -35,7 +43,9 @@ object MetronomeBridge {
         "generation" to generation.get(),
         "bpm" to settings.bpm, "beats" to settings.beats,
         "activeBeats" to settings.activeBeats, "volume" to settings.volume,
-        "accent" to settings.accent, "pattern" to settings.pattern
+        "accent" to settings.accent, "pattern" to settings.pattern,
+        "linked" to (settings.effectiveBpm != null),
+        "phaseRevision" to settings.phaseRevision
     )
 
     fun publish(running: Boolean, beat: Int = 0, error: String? = null) {
@@ -43,9 +53,9 @@ object MetronomeBridge {
         sink?.success(snapshot())
     }
 
-    fun emitBeat(beat: Int, frame: Long, token: Long) {
+    fun emitBeat(beat: Int, frame: Long, token: Long, phaseRevision: Long) {
         handler.post {
-            if (desiredRunning && token == generation.get()) {
+            if (desiredRunning && token == generation.get() && phaseRevision == settings.phaseRevision) {
                 state = mapOf("running" to true, "beat" to beat, "frame" to frame)
                 sink?.success(snapshot())
             }

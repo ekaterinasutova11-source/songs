@@ -91,7 +91,7 @@ void main() {
             'елка': {'notes': 'Заметка'},
           },
         );
-        expect(songs, hasLength(2));
+        expect(songs, hasLength(3));
         final song = songs.first;
         expect(song.key, 'елка');
         expect(song.title, 'Елка');
@@ -105,7 +105,8 @@ void main() {
           'Оригинал',
         ]);
         expect(songs.last.variants, isEmpty);
-        expect(songs.last.lyricsFile?.name, 'Только текст.txt');
+        expect(songs.singleWhere((s) => s.key == 'только текст').lyricsFile?.name, 'Только текст.txt');
+        expect(songs.singleWhere((s) => s.key == 'document').pdfs.single.name, 'document.pdf');
       },
     );
   });

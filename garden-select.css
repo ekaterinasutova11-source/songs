@@ -1,0 +1,35 @@
+/* Single-select menus use the site's palette and stay above dialogs/players. */
+.garden-select{display:inline-flex;position:relative;vertical-align:middle;min-width:0;max-width:100%;color:var(--text);font:inherit}
+.garden-select[hidden]{display:none!important}
+.garden-select>select.garden-select-native{position:absolute!important;inset:0 auto auto 0!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;max-width:1px!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;clip-path:inset(50%)!important;overflow:hidden!important;pointer-events:none!important}
+.garden-select>.garden-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;min-height:var(--tap-size,44px);margin:0;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);font:inherit;font-size:14px;line-height:1.5;text-align:left;cursor:pointer;box-sizing:border-box;white-space:normal}
+.garden-select>.garden-select-trigger:hover:not(:disabled){border-color:var(--accent)}
+.garden-select>.garden-select-trigger[aria-expanded=true]{border-color:var(--accent);background:var(--accent-soft)}
+.garden-select>.garden-select-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.garden-select>.garden-select-trigger:disabled{opacity:.5;cursor:default}
+.garden-select-value{display:block;flex:1;min-width:0;overflow-wrap:anywhere;white-space:normal}
+.garden-select-arrow{display:block;flex:0 0 12px;line-height:1;color:var(--accent);font-size:13px;transition:transform .18s}
+.garden-select-trigger[aria-expanded=true]>.garden-select-arrow{transform:rotate(180deg)}
+.garden-select-list{position:fixed;inset:auto;z-index:10000;margin:0;padding:8px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text);box-shadow:0 12px 40px rgb(30 16 42 / .18);box-sizing:border-box;overflow:auto;overscroll-behavior:contain;max-width:calc(var(--screen-width,100vw) - 24px);font-family:var(--font-ui,Manrope,system-ui,sans-serif);font-size:14px;line-height:1.55;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.garden-select-list:popover-open{display:flex;flex-direction:column;gap:8px}
+.garden-select-list:not([popover]){display:flex;flex-direction:column;gap:8px}
+.garden-select-list[data-fallback=true]{display:flex;flex-direction:column;gap:8px}
+.garden-select-list>.garden-select-option{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;min-width:0;min-height:44px;margin:0;padding:10px 12px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--text);box-sizing:border-box;font:inherit;text-align:left;line-height:1.55;cursor:pointer;white-space:normal}
+.garden-select-option>.garden-select-option-label{display:block;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.garden-select-check{flex:0 0 16px;text-align:center;color:var(--accent)}
+.garden-select-list>.garden-select-option[aria-selected=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--line);font-weight:600}
+.garden-select-list>.garden-select-option.is-active:not([aria-disabled=true]){outline:1px solid var(--accent);outline-offset:-1px;background:var(--surface-2)}
+.garden-select-list>.garden-select-option[aria-selected=true].is-active{background:var(--accent-soft)}
+.garden-select-list>.garden-select-option[aria-disabled=true]{opacity:.45;cursor:default}
+.garden-select-group{flex:0 0 auto;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted);padding:8px 12px 2px;line-height:1.4}
+.garden-select:has(>select.field){display:flex;width:100%}
+.reading-appearance>.garden-select:has(>.lyrics-font){flex:0 1 290px;width:min(290px,100%)}
+.toolbar>.garden-select:has(>.sort){flex:0 1 165px;width:165px;min-width:100px}
+.standalone-controls>.garden-select:has(>.standalone-pattern){grid-column:auto;width:100%}
+.standalone-inner .garden-select:has(>.beat-count){width:64px;min-width:64px}
+.standalone-inner .garden-select:has(>.beat-count)>.garden-select-trigger{padding-inline:10px;gap:6px}
+.interface-scale-control>.garden-select{width:100%;min-width:120px}
+.timing-dialog>.garden-select:has(>select.field){width:100%;margin-block:8px}
+:root[data-layout=compact] .standalone-controls>.garden-select:has(>.standalone-pattern){grid-column:1/-1}
+@media(max-width:700px){.garden-select>.garden-select-trigger{font-size:13px;padding:9px 10px;gap:8px}.garden-select-list{font-size:14px}.garden-select-list>.garden-select-option{min-height:46px}.toolbar>.garden-select:has(>.sort){flex-basis:145px;width:145px}.reading-appearance>.garden-select:has(>.lyrics-font){width:100%;flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){.garden-select-arrow{transition:none}}

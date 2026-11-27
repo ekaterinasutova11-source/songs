@@ -103,6 +103,12 @@ test('speed scales scheduled timing; no duplicate beats', () => {
 test('no click while audio is buffering', () => {
   const { m, audio, nodes } = setup(); audio.readyState = 2; m.schedule(); assert.equal(nodes.length, 0);
 });
+test('waiting explicitly cancels beats until playback resumes even with stale readyState', () => {
+  const {m,audio,nodes}=setup();audio.emit('waiting');m.schedule();assert.equal(nodes.length,0);
+  audio.emit('playing');m.schedule();assert.equal(nodes.length,1);
+  audio.emit('waiting');audio.currentTime=1.5;m.schedule();assert.equal(nodes.length,1);
+  audio.emit('playing');m.schedule();assert.equal(nodes.length,2);m.stop();
+});
 
 test('muting song beats leaves the absolute grid and phase intact across seek', () => {
   const {m,audio,ctx,nodes} = setup();

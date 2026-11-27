@@ -75,7 +75,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byTooltip('Воспроизвести'), findsOneWidget);
-        expect(find.byType(Image), findsOneWidget);
+        expect(find.byTooltip('Текст песни'), findsOneWidget);
+        expect(find.byTooltip('Закрыть проигрыватель'), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
         controller.dispose();
       },

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SCALE_KEY, normalizedScale, readScale, applyScale} from '../interface-scale.js';
+import {SCALE_KEY, normalizedScale, readScale, applyScale, updateViewport} from '../interface-scale.js';
 
 test('scale has readable defaults and clamps corrupted stored values', () => {
   for (const value of [null, undefined, '', 'no', Infinity]) assert.equal(normalizedScale(value), 100);
@@ -29,4 +29,13 @@ test('blocked storage does not prevent page scale or default rendering', () => {
   assert.equal(readScale(storage), 100);
   assert.equal(applyScale(root, storage, 150), 150);
   assert.equal(readScale(null), 100);
+});
+
+test('zoomed viewport exposes logical bounds and reflows again on rotation',()=>{
+  const properties=new Map(),root={style:{setProperty:(k,v)=>properties.set(k,v)},dataset:{interfaceScale:'150'}};
+  updateViewport(root,390,844);
+  assert.equal(properties.get('--screen-height'),`${844/1.5}px`);
+  assert.equal(root.dataset.layout,'compact');assert.equal(root.dataset.narrowViewport,'true');
+  updateViewport(root,844,390);
+  assert.equal(properties.get('--screen-height'),'260px');assert.equal(root.dataset.shortViewport,'true');assert.equal(root.dataset.narrowViewport,'false');
 });

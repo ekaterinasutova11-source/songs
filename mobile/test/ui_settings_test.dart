@@ -207,8 +207,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Размер интерфейса'));
       await tester.pumpAndSettle();
+      expect(find.text('Тема оформления'), findsNothing);
+      expect(find.byType(ChoiceChip), findsNothing);
+      await tester.tap(find.byType(DropdownButtonFormField<double>));
+      await tester.pumpAndSettle();
       for (final option in ['85%', '100%', '115%', '130%', '150%']) {
-        expect(find.text(option), findsOneWidget);
+        expect(find.text(option), findsWidgets);
       }
       await tester.tap(find.text('130%'));
       await tester.pumpAndSettle();

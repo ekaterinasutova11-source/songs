@@ -11,16 +11,33 @@ data class MetronomeSettings(
     val bpm: Int = 80, val beats: Int = 4,
     val activeBeats: List<Boolean> = List(4) { true },
     val volume: Double = 0.6, val accent: Boolean = true,
-    val pattern: String = "click", val isTeacher: Boolean = false
+    val pattern: String = "click", val isTeacher: Boolean = false,
+    val effectiveBpm: Double? = null, val phaseBeats: Double = 0.0,
+    val phaseRevision: Long = 0, val phaseAtNanos: Long = 0,
+    val trackBeats: List<Double> = emptyList(), val trackPosition: Double = 0.0, val playbackSpeed: Double = 1.0
 ) {
     init {
-        require(bpm in 40..240 && beats in 1..12)
+        require(bpm in 21..399 && beats in 1..12)
         require(activeBeats.size == beats)
         require(volume.isFinite() && volume in 0.0..1.0)
         require(DrumPatterns.all.containsKey(pattern))
         require(isTeacher || pattern == "click")
+        require(effectiveBpm == null || (effectiveBpm.isFinite() && effectiveBpm in 10.5..598.5))
+        require(trackBeats.size <= 20000 && trackBeats.all { it.isFinite() && it >= 0 } && trackBeats.zipWithNext().all { it.second > it.first })
+        require(trackPosition.isFinite() && trackPosition >= 0 && playbackSpeed.isFinite() && playbackSpeed in 0.5..1.5)
+        require(phaseBeats.isFinite() && abs(phaseBeats) <= 100000000 && phaseRevision >= 0)
     }
     val rhythm: DrumPattern get() = DrumPatterns.all.getValue(pattern)
+    val clockBpm: Double get() = effectiveBpm ?: bpm.toDouble()
+
+    fun alignedAt(nowNanos: Long): MetronomeSettings {
+        // Standalone starts on beat one when audio is ready. Service startup
+        // latency is not elapsed music time (ceil would skip the first beat).
+        if (effectiveBpm == null || phaseRevision == 0L || phaseAtNanos <= 0) return this
+        val elapsed = max(0.0, (nowNanos - phaseAtNanos) / 1_000_000_000.0)
+        return copy(phaseBeats = phaseBeats + elapsed * clockBpm / 60.0,
+            trackPosition = trackPosition + elapsed * playbackSpeed)
+    }
 }
 
 /** Pure PCM clock. UI timers, method-channel latency and song position cannot
@@ -32,24 +49,63 @@ class MetronomePcm(initial: MetronomeSettings, val sampleRate: Int = 48000) {
         private set
     private var step: Long = 0
     private var nextFrame = 0.0
+    private var anchorFrame = 0L
+    private var anchorPosition = 0.0
     private val voices = mutableListOf<Voice>()
     private val samples = VoiceSynth(sampleRate)
     var onBeat: ((beat: Int, frame: Long) -> Unit)? = null
     var onHit: ((voice: String, frame: Long) -> Unit)? = null
 
+    init { if (initial.phaseRevision > 0) rephase(initial.phaseBeats) }
+
     private fun period(config: MetronomeSettings) =
-        sampleRate * 60.0 / config.bpm / config.rhythm.subdivisions
+        sampleRate * 60.0 / config.clockBpm / config.rhythm.subdivisions
+
+    private fun rephase(phase: Double) {
+        if (settings.trackBeats.size >= 2) {
+            anchorFrame = frame
+            anchorPosition = settings.trackPosition
+            var low = 0
+            var high = settings.trackBeats.size
+            while (low < high) { val mid = (low + high) / 2; if (settings.trackBeats[mid] < anchorPosition) low = mid + 1 else high = mid }
+            step = max(0, low - 1).toLong() * settings.rhythm.subdivisions
+            while (gridTime(step) < anchorPosition - 1e-8) step++
+            nextFrame = gridFrame(step)
+            voices.clear()
+            return
+        }
+        val fractionalStep = phase * settings.rhythm.subdivisions
+        step = max(0L, ceil(fractionalStep - 1e-9).toLong())
+        nextFrame = frame + (step - fractionalStep) * period(settings)
+        voices.clear()
+    }
+
+    private fun gridTime(value: Long): Double {
+        val grid = settings.trackBeats
+        val subdivisions = settings.rhythm.subdivisions
+        val beat = (value / subdivisions).toInt()
+        val fraction = (value % subdivisions).toDouble() / subdivisions
+        val interval = if (beat < grid.lastIndex) grid[beat + 1] - grid[beat] else grid.last() - grid[grid.lastIndex - 1]
+        val start = if (beat <= grid.lastIndex) grid[beat] else grid.last() + (beat - grid.lastIndex) * interval
+        return start + fraction * interval
+    }
+    private fun gridFrame(value: Long) = anchorFrame + (gridTime(value) - anchorPosition) * sampleRate / settings.playbackSpeed
 
     fun update(value: MetronomeSettings) {
         if (value == settings) return
         val old = settings
         val oldPeriod = period(old)
         settings = value
-        if (value.pattern != old.pattern) {
+        if (value.phaseRevision != old.phaseRevision) {
+            rephase(value.phaseBeats)
+        } else if (value.pattern != old.pattern && value.trackBeats.size >= 2) {
+            settings = value.copy(trackPosition = anchorPosition + (frame - anchorFrame).toDouble() / sampleRate * old.playbackSpeed)
+            rephase(value.phaseBeats)
+        } else if (value.pattern != old.pattern) {
             step = 0
             nextFrame = frame + period(value)
             voices.clear()
-        } else if (value.bpm != old.bpm) {
+        } else if (value.clockBpm != old.clockBpm) {
             val phaseRemaining = ((nextFrame - frame) / oldPeriod).coerceIn(0.0, 1.0)
             nextFrame = frame + phaseRemaining * period(value)
         }
@@ -60,7 +116,7 @@ class MetronomePcm(initial: MetronomeSettings, val sampleRate: Int = 48000) {
             if (frame.toDouble() + 1e-7 >= nextFrame) {
                 trigger()
                 step++
-                nextFrame += period(settings)
+                if (settings.trackBeats.size >= 2) nextFrame = gridFrame(step) else nextFrame += period(settings)
             }
             var mix = 0.0
             var voiceIndex = voices.lastIndex
@@ -70,7 +126,7 @@ class MetronomePcm(initial: MetronomeSettings, val sampleRate: Int = 48000) {
                 if (voice.position >= voice.samples.size) voices.removeAt(voiceIndex)
                 voiceIndex--
             }
-            output[index] = (tanh(mix * settings.volume) * 30000).roundToInt().toShort()
+            output[index] = (tanh(mix * settings.volume * (1.0 + 3.0 * settings.volume * settings.volume)) * 30000).roundToInt().toShort()
             frame++
         }
     }

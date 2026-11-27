@@ -53,7 +53,7 @@ class _SproutPainter extends CustomPainter {
   bool shouldRepaint(_SproutPainter oldDelegate) => color != oldDelegate.color;
 }
 
-ThemeData gardenTheme(Brightness brightness) {
+ThemeData gardenTheme(Brightness brightness, {double controlExtent = 48}) {
   final dark = brightness == Brightness.dark;
   final bg = Color(dark ? 0xff24212c : 0xfff5f0f7);
   final surface = Color(dark ? 0xff2e2838 : 0xfffdfafd);
@@ -93,6 +93,12 @@ ThemeData gardenTheme(Brightness brightness) {
         fontSize: 30,
         color: ink,
       ),
+      headlineSmall: TextStyle(
+        fontFamily: 'Lora',
+        fontWeight: FontWeight.w500,
+        fontSize: 24,
+        color: ink,
+      ),
     ),
     appBarTheme: AppBarTheme(
       backgroundColor: bg,
@@ -123,8 +129,32 @@ ThemeData gardenTheme(Brightness brightness) {
         side: BorderSide(color: line),
       ),
     ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        minimumSize: Size(controlExtent, controlExtent),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        minimumSize: Size(controlExtent, controlExtent),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: Size(controlExtent, controlExtent),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: line),
+      ),
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        minimumSize: Size(controlExtent, controlExtent),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     ),

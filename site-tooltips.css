@@ -1,0 +1,2 @@
+.site-tooltip{position:fixed;inset:auto;margin:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 5px 20px rgb(30 16 42 / .14);font-family:var(--font-ui,Manrope,sans-serif);font-size:12px;font-weight:400;line-height:1.5;letter-spacing:normal;white-space:normal;overflow-wrap:break-word;box-sizing:border-box;pointer-events:none;z-index:20000}
+.site-tooltip:popover-open,.site-tooltip[data-fallback=true]{display:block}

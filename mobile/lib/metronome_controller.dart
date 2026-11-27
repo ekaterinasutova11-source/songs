@@ -34,17 +34,45 @@ class MetronomeSettings {
     bool accent = true,
     String pattern = 'click',
     bool isTeacher = false,
+    double? effectiveBpm,
+    double phaseBeats = 0,
+    int phaseRevision = 0,
+    List<double> trackBeats = const [],
+    double trackPosition = 0,
+    double playbackSpeed = 1,
   }) {
-    if (bpm < 40 ||
-        bpm > 240 ||
+    if (bpm < 21 ||
+        bpm > 399 ||
         beats < 1 ||
         beats > 12 ||
         !volume.isFinite ||
         volume < 0 ||
         volume > 1 ||
         !metronomePatterns.any((item) => item.id == pattern) ||
-        (!isTeacher && pattern != 'click')) {
+        (!isTeacher && pattern != 'click') ||
+        (effectiveBpm != null &&
+            (!effectiveBpm.isFinite ||
+                effectiveBpm < 10.5 ||
+                effectiveBpm > 598.5)) ||
+        !phaseBeats.isFinite ||
+        phaseBeats.abs() > 100000000 ||
+        phaseRevision < 0) {
       throw ArgumentError('Некорректные настройки метронома');
+    }
+    if (trackBeats.length > 20000 ||
+        !trackPosition.isFinite ||
+        trackPosition < 0 ||
+        !playbackSpeed.isFinite ||
+        playbackSpeed < .5 ||
+        playbackSpeed > 1.5) {
+      throw ArgumentError('Некорректная сетка долей');
+    }
+    for (var i = 0; i < trackBeats.length; i++) {
+      if (!trackBeats[i].isFinite ||
+          trackBeats[i] < 0 ||
+          (i > 0 && trackBeats[i] <= trackBeats[i - 1])) {
+        throw ArgumentError('Некорректная сетка долей');
+      }
     }
     final mask = activeBeats ?? List<bool>.filled(beats, true);
     if (mask.length != beats) throw ArgumentError('Количество долей');
@@ -56,6 +84,12 @@ class MetronomeSettings {
       accent,
       pattern,
       isTeacher,
+      effectiveBpm,
+      phaseBeats,
+      phaseRevision,
+      List.unmodifiable(trackBeats),
+      trackPosition,
+      playbackSpeed,
     );
   }
   const MetronomeSettings._(
@@ -66,6 +100,12 @@ class MetronomeSettings {
     this.accent,
     this.pattern,
     this.isTeacher,
+    this.effectiveBpm,
+    this.phaseBeats,
+    this.phaseRevision,
+    this.trackBeats,
+    this.trackPosition,
+    this.playbackSpeed,
   );
   final int bpm;
   final int beats;
@@ -74,6 +114,11 @@ class MetronomeSettings {
   final bool accent;
   final String pattern;
   final bool isTeacher;
+  final double? effectiveBpm;
+  final double phaseBeats;
+  final List<double> trackBeats;
+  final double trackPosition, playbackSpeed;
+  final int phaseRevision;
 
   Map<String, Object> toNative() => {
     'bpm': bpm,
@@ -83,6 +128,12 @@ class MetronomeSettings {
     'accent': accent,
     'pattern': pattern,
     'isTeacher': isTeacher,
+    'effectiveBpm': ?effectiveBpm,
+    'phaseBeats': phaseBeats,
+    'phaseRevision': phaseRevision,
+    'trackBeats': trackBeats,
+    'trackPosition': trackPosition,
+    'playbackSpeed': playbackSpeed,
   };
 }
 
@@ -144,8 +195,8 @@ class MetronomeController extends ChangeNotifier {
     MetronomeBackend? backend,
   }) : _bpm = initialBpm.clamp(minBpm, maxBpm),
        _backend = backend ?? AndroidMetronomeBackend();
-  static const minBpm = 40;
-  static const maxBpm = 240;
+  static const minBpm = 21;
+  static const maxBpm = 399;
   final bool isTeacher;
   final MetronomeBackend _backend;
   StreamSubscription<Map<String, dynamic>>? _subscription;
@@ -166,6 +217,15 @@ class MetronomeController extends ChangeNotifier {
   int _settingsVersion = 0;
   bool _disposed = false;
   String? _error;
+  double? _trackBpm;
+  double _trackPhase = 0;
+  // A recreated Dart controller must never reuse an active native revision.
+  int _phaseRevision = DateTime.now().microsecondsSinceEpoch;
+  bool _trackPlaying = false;
+  List<double> _trackBeats = const [];
+  double _trackPosition = 0, _playbackSpeed = 1;
+  int _trackSyncGeneration = 0;
+  double get effectiveBpm => _trackBpm ?? _bpm.toDouble();
 
   int get bpm => _bpm;
   int get beats => _beats;
@@ -189,7 +249,85 @@ class MetronomeController extends ChangeNotifier {
     accent: _accent,
     pattern: _pattern,
     isTeacher: isTeacher,
+    effectiveBpm: _trackBpm,
+    phaseBeats: _trackPhase,
+    phaseRevision: _phaseRevision,
+    trackBeats: _trackBeats,
+    trackPosition: _trackPosition,
+    playbackSpeed: _playbackSpeed,
   );
+
+  /// Call on transport changes, not on every position tick. Native PCM owns
+  /// all intervening timing, including in the background.
+  Future<void> syncToPlayer({
+    required double position,
+    required double speed,
+    required bool playing,
+    bool discontinuity = false,
+    double offset = 0,
+    double? baseBpm,
+    List<double> trackBeats = const [],
+  }) async {
+    if (_disposed) return;
+    final base = baseBpm ?? _bpm.toDouble();
+    if (!position.isFinite ||
+        position < 0 ||
+        !offset.isFinite ||
+        !speed.isFinite ||
+        speed < .5 ||
+        speed > 1.5 ||
+        !base.isFinite ||
+        base < minBpm ||
+        base > maxBpm) {
+      throw ArgumentError('Некорректная привязка метронома');
+    }
+    final token = ++_trackSyncGeneration;
+    final effective = base * speed;
+    final rephase = discontinuity || !_trackPlaying || _trackBpm != effective;
+    _trackPlaying = playing;
+    _trackBpm = effective;
+    if (rephase) {
+      _trackBeats = trackBeats;
+      _trackPosition = position;
+      _playbackSpeed = speed;
+      _trackPhase = (position - offset) * base / 60;
+      _phaseRevision++;
+      _settingsChanged();
+    }
+    if (!playing) {
+      await stop();
+      return;
+    }
+    await initialize();
+    if (_disposed || token != _trackSyncGeneration || !_trackPlaying) return;
+    if (_running) {
+      await _flushSettings();
+    } else {
+      await start();
+    }
+  }
+
+  Future<void> unlinkFromPlayer({bool stopSound = true}) async {
+    ++_trackSyncGeneration;
+    _trackPlaying = false;
+    _trackBpm = null;
+    _trackBeats = const [];
+    _trackPosition = 0;
+    _playbackSpeed = 1;
+    _trackPhase = 0;
+    _phaseRevision++;
+    if (stopSound) await stop();
+    _settingsChanged();
+  }
+
+  /// Rephase the standalone clock immediately; BPM is deliberately unchanged.
+  Future<void> alignNow() async {
+    if (_disposed) return;
+    _trackPhase = 0;
+    _phaseRevision++;
+    _settingsChanged();
+    if (_running) await _flushSettings();
+  }
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -210,12 +348,19 @@ class MetronomeController extends ChangeNotifier {
       final state = await _backend.state();
       if (!_disposed) {
         if (state['running'] == true &&
-            !isTeacher &&
-            state['pattern'] != 'click') {
+            ((!isTeacher && state['pattern'] != 'click') ||
+                (state['linked'] == true && _trackBpm == null))) {
           await _backend.stop();
+          _applyNative({...state, 'running': false, 'beat': 0});
         } else {
           if (state['running'] == true && _settingsVersion == 0) {
             _restoreSettings(state);
+            // Adopt only the revision of a continuing standalone clock. Its
+            // phase stays native, so a later volume update cannot reset it.
+            final revision = (state['phaseRevision'] as num?)?.toInt();
+            if (_trackBpm == null && revision != null && revision >= 0) {
+              _phaseRevision = revision;
+            }
           }
           _applyNative(state);
         }
@@ -273,8 +418,18 @@ class MetronomeController extends ChangeNotifier {
     try {
       await initialize();
       if (!_current(token)) return;
+      // A new standalone start always begins now, never from a phase anchor
+      // retained by a stopped native service or an earlier linked song.
+      if (_trackBpm == null) {
+        _trackPhase = 0;
+        _phaseRevision++;
+      }
+      final sentVersion = _settingsVersion;
       final state = await _backend.start(settings);
-      if (_current(token)) _applyNative(state);
+      if (_current(token)) {
+        _applyNative(state);
+        if (_running && sentVersion != _settingsVersion) await _flushSettings();
+      }
     } catch (failure) {
       if (_current(token)) {
         _running = false;

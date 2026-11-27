@@ -7,22 +7,41 @@
   <meta name="robots" content="noindex, nofollow">
   <!-- Личные ссылки не должны передаваться внешним ресурсам. -->
   <meta name="referrer" content="no-referrer">
+  <script src="domain-transition.js?v=domain1"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
-  <link rel="stylesheet" href="assets/fonts/fonts.css?v=local1">
+  <link rel="stylesheet" href="assets/fonts/fonts.css?v=typography1">
   <link rel="stylesheet" href="style.css?v=garden1">
-  <link rel="stylesheet" href="garden.css?v=practice2">
+  <link rel="stylesheet" href="garden.css?v=practice054">
+  <link rel="stylesheet" href="layout.css?v=controls062">
+  <link rel="stylesheet" href="nav-refresh.css?v=comfort1">
+  <link rel="stylesheet" href="player-refresh.css?v=comfort1">
+  <link rel="stylesheet" href="typography.css?v=typography1">
+  <link rel="stylesheet" href="garden-select.css?v=menus1">
+  <link rel="stylesheet" href="song-polish.css?v=record-align1">
+  <link rel="stylesheet" href="site-tooltips.css?v=comfort1">
 </head>
 <body>
   <header class="studio-header">
+    <div class="studio-identity">
+    <button class="studio-back" type="button" aria-label="Назад" title="Назад" disabled>←</button>
     <a class="studio-brand" href="#" aria-label="Сад звука — на главную"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 27V14m0 5C5 19 3 10 6 5c8-1 12 5 10 14zm0-4c0-8 4-12 11-11 2 7-3 13-11 11z"/></svg><div>Сад звука<span>место, где растёт голос</span></div></a>
+    </div>
     <span class="studio-motto"><span>Твой голос.</span><span>Твой звук.</span></span>
-    <label class="interface-scale-control"><span aria-hidden="true">Aa</span>
+    <div class="studio-tools">
+    <details class="scale-menu"><summary title="Масштаб интерфейса" aria-label="Масштаб интерфейса">Aa</summary><label class="interface-scale-control">Масштаб
       <select class="interface-scale" aria-label="Масштаб интерфейса">
         <option value="85">85%</option><option value="90">90%</option>
         <option value="100" selected>100%</option><option value="110">110%</option>
         <option value="125">125%</option><option value="150">150%</option>
       </select>
+    </label></details>
+    <button class="theme-eclipse" type="button" title="Сменить тему" aria-label="Сменить тему" aria-pressed="false"></button>
+    <label class="theme-control visually-hidden">Тема
+      <select class="theme-choice" aria-label="Тема оформления">
+        <option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option>
+      </select>
     </label>
+    </div>
   </header>
   <main id="main"></main>
 
@@ -31,8 +50,11 @@
       <div class="p-impulse" hidden></div>
       <div class="p-title"></div>
       <div class="p-sub"></div>
+      <button class="p-return" type="button">К песне ↗</button>
+      <button class="p-text" type="button" aria-expanded="false" aria-controls="player-reading" hidden>Текст</button>
     </div>
     <div class="p-controls">
+      <button class="p-btn p-start" aria-label="К началу трека" title="К началу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zm13 0v14L8 12z"/></svg></button>
       <button class="p-btn p-back" aria-label="Назад на 5 секунд" title="Назад на 5 с">
         <svg class="skip-icon" viewBox="0 0 32 32" aria-hidden="true"><path class="skip-ring" d="M16 6a10 10 0 1 1-7.07 2.93"/><path class="skip-arrow" d="M16 2l-5 5 5 5z"/><path class="skip-number" d="M18 12h-4v4h2a2 2 0 0 1 0 4h-2"/></svg>
       </button>
@@ -87,6 +109,13 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=practice2"></script>
+  <script type="module" src="app.js?v=polish066"></script>
+  <script type="module" src="studio-navigation.js?v=polish066"></script>
+  <script type="module" src="garden-select.js?v=menus1"></script>
+  <script type="module" src="site-tooltips.js?v=comfort1"></script>
 </body>
 </html>
+
+
+
+

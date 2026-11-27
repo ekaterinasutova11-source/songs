@@ -6,6 +6,7 @@ import 'package:flutter_quill/flutter_quill.dart' as q;
 
 import 'data.dart';
 import 'lyrics.dart';
+import 'text_colors.dart';
 
 const lyricColors = <String, String>{
   'red': '#c62828',
@@ -144,8 +145,9 @@ class SongEditResult {
     required this.title,
     required this.notes,
     required this.translation,
+    this.author = '',
   });
-  final String text, title, notes, translation;
+  final String text, title, notes, translation, author;
 }
 
 class SongEditorPage extends StatefulWidget {
@@ -155,10 +157,14 @@ class SongEditorPage extends StatefulWidget {
     required this.text,
     required this.teacher,
     required this.save,
+    this.canEditNotes = false,
+    this.translationOnly = false,
   });
   final Song song;
   final String text;
   final bool teacher;
+  final bool canEditNotes;
+  final bool translationOnly;
   final Future<void> Function(SongEditResult) save;
   @override
   State<SongEditorPage> createState() => _SongEditorPageState();
@@ -171,6 +177,9 @@ class _SongEditorPageState extends State<SongEditorPage> {
   );
   late final String _originalDelta;
   late final _title = TextEditingController(text: widget.song.title);
+  late final _author = TextEditingController(
+    text: widget.song.meta['author']?.toString() ?? '',
+  );
   late final _notes = TextEditingController(
     text: widget.song.meta['notes']?.toString() ?? '',
   );
@@ -178,12 +187,15 @@ class _SongEditorPageState extends State<SongEditorPage> {
     text: widget.song.meta['translation']?.toString() ?? '',
   );
   bool _saving = false;
+  final _editorFocus = FocusNode();
+  q.QuillRawEditorState? _selectionState;
   String? _error;
   bool get _lyricsDirty =>
       jsonEncode(_editor.document.toDelta().toJson()) != _originalDelta;
   bool get _dirty =>
       _lyricsDirty ||
       _title.text != widget.song.title ||
+      _author.text.trim() != (widget.song.meta['author']?.toString() ?? '') ||
       _notes.text != (widget.song.meta['notes']?.toString() ?? '') ||
       _translation.text != (widget.song.meta['translation']?.toString() ?? '');
 
@@ -212,6 +224,7 @@ class _SongEditorPageState extends State<SongEditorPage> {
           title: _title.text.trim(),
           notes: _notes.text,
           translation: _translation.text,
+          author: _author.text.trim(),
         ),
       );
       if (mounted) Navigator.pop(context, true);
@@ -280,110 +293,203 @@ class _SongEditorPageState extends State<SongEditorPage> {
         .attributes[key]
         ?.value
         ?.toString();
-    final selected = await showDialog<String>(
-      context: context,
-      builder: (context) => SongColorDialog(marker: marker, initial: current),
-    );
-    if (selected == null || !mounted || _saving) return;
+    final phone = MediaQuery.sizeOf(context).shortestSide < 600;
+    // Preserve the range while the sheet owns focus and its own color fields.
+    _selectionState?.hideToolbar(false);
+    _editorFocus.unfocus();
+    final selected = phone
+        ? await showModalBottomSheet<String>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            builder: (context) => SongColorDialog(
+              marker: marker,
+              initial: current,
+              bottomSheet: true,
+            ),
+          )
+        : await showDialog<String>(
+            context: context,
+            builder: (context) =>
+                SongColorDialog(marker: marker, initial: current),
+          );
+    if (!mounted || _saving) return;
     _editor.updateSelection(selection, q.ChangeSource.local);
-    _editor.formatSelection(
-      q.Attribute.fromKeyValue(key, selected == 'clear' ? null : selected)!,
-    );
+    if (selected != null) {
+      _editor.formatSelection(
+        q.Attribute.fromKeyValue(key, selected == 'clear' ? null : selected)!,
+      );
+    }
+    _editorFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_saving && _selectionState?.mounted == true) {
+        _selectionState?.showToolbar();
+      }
+    });
   }
 
   Future<void> _metadata() => showDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Название, перевод и заметки'),
-      scrollable: true,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _title,
-            decoration: const InputDecoration(labelText: 'Название'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _translation,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(labelText: 'Перевод'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _notes,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(labelText: 'Заметки'),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Готово'),
-        ),
-      ],
-    ),
-  );
-
-  Widget _toolbar() => ListenableBuilder(
-    listenable: _editor,
-    builder: (context, _) {
-      final attrs = _editor.getSelectionStyle().attributes;
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+    builder: (context) => Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            for (final tool in [
-              (
-                attribute: q.Attribute.bold,
-                tooltip: 'Жирный',
-                icon: Icons.format_bold,
-              ),
-              (
-                attribute: q.Attribute.italic,
-                tooltip: 'Курсив',
-                icon: Icons.format_italic,
-              ),
-              (
-                attribute: q.Attribute.underline,
-                tooltip: 'Подчёркнутый',
-                icon: Icons.format_underlined,
-              ),
-            ])
-              IconButton(
-                tooltip: tool.tooltip,
-                isSelected: attrs[tool.attribute.key]?.value != null,
-                onPressed: _saving ? null : () => _toggle(tool.attribute),
-                icon: Icon(tool.icon),
-              ),
-            IconButton(
-              tooltip: 'Цвет букв',
-              onPressed: _saving ? null : () => _color(false),
-              icon: const Icon(Icons.format_color_text),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Назад',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back),
+                ),
+                Expanded(
+                  child: Text(
+                    widget.teacher
+                        ? 'Название, перевод и заметки'
+                        : 'Перевод и заметки',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Готово'),
+                ),
+              ],
             ),
-            IconButton(
-              tooltip: 'Цвет маркера',
-              onPressed: _saving ? null : () => _color(true),
-              icon: const Icon(Icons.border_color),
-            ),
-            IconButton(
-              tooltip: 'Отменить правку',
-              onPressed: _saving ? null : _editor.undo,
-              icon: const Icon(Icons.undo),
-            ),
-            IconButton(
-              tooltip: 'Вернуть правку',
-              onPressed: _saving ? null : _editor.redo,
-              icon: const Icon(Icons.redo),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: _title,
+                      readOnly: !widget.teacher,
+                      decoration: const InputDecoration(labelText: 'Название'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _author,
+                      maxLength: 200,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Автор',
+                        hintText: 'Необязательно',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await Navigator.push<bool>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SongEditorPage(
+                              song: widget.song,
+                              text: _translation.text,
+                              teacher: false,
+                              translationOnly: true,
+                              save: (result) async {
+                                _translation.text = result.text;
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.translate),
+                      label: const Text('Текст и оформление перевода'),
+                    ),
+                    const SizedBox(height: 12),
+                    if (widget.teacher || widget.canEditNotes)
+                      TextField(
+                        controller: _notes,
+                        minLines: 2,
+                        maxLines: 5,
+                        decoration: const InputDecoration(labelText: 'Заметки'),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
-      );
-    },
+      ),
+    ),
   );
+
+  Widget _toolbar(BuildContext context, q.QuillRawEditorState state) =>
+      ListenableBuilder(
+        listenable: _editor,
+        builder: (context, _) {
+          final attrs = _editor.getSelectionStyle().attributes;
+          return AdaptiveTextSelectionToolbar(
+            anchors: state.contextMenuAnchors,
+            children: [
+              if (!_editor.selection.isCollapsed) ...[
+                for (final tool in [
+                  (
+                    attribute: q.Attribute.bold,
+                    tooltip: 'Жирный',
+                    icon: Icons.format_bold,
+                  ),
+                  (
+                    attribute: q.Attribute.italic,
+                    tooltip: 'Курсив',
+                    icon: Icons.format_italic,
+                  ),
+                  (
+                    attribute: q.Attribute.underline,
+                    tooltip: 'Подчёркнутый',
+                    icon: Icons.format_underlined,
+                  ),
+                ])
+                  IconButton(
+                    tooltip: tool.tooltip,
+                    isSelected: attrs[tool.attribute.key]?.value != null,
+                    onPressed: _saving ? null : () => _toggle(tool.attribute),
+                    icon: Icon(tool.icon),
+                  ),
+                IconButton(
+                  tooltip: 'Цвет букв',
+                  onPressed: _saving ? null : () => _color(false),
+                  icon: const Icon(Icons.format_color_text),
+                ),
+                IconButton(
+                  tooltip: 'Цвет маркера',
+                  onPressed: _saving ? null : () => _color(true),
+                  icon: const Icon(Icons.border_color),
+                ),
+                IconButton(
+                  tooltip: 'Убрать оформление',
+                  onPressed: _saving
+                      ? null
+                      : () {
+                          for (final key in [
+                            'bold',
+                            'italic',
+                            'underline',
+                            'color',
+                            'background',
+                          ]) {
+                            _editor.formatSelection(
+                              q.Attribute.fromKeyValue(key, null)!,
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.format_clear),
+                ),
+              ],
+              ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(
+                context,
+                state.contextMenuButtonItems,
+              ),
+            ],
+          );
+        },
+      );
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -400,49 +506,109 @@ class _SongEditorPageState extends State<SongEditorPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          TextButton(
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? 'Сохраняем…' : 'Сохранить'),
-          ),
+          if (MediaQuery.sizeOf(context).width < 360) ...[
+            PopupMenuButton<String>(
+              tooltip: 'История правок',
+              onSelected: (value) {
+                if (!_saving) {
+                  if (value == 'undo') {
+                    _editor.undo();
+                  } else {
+                    _editor.redo();
+                  }
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'undo', child: Text('Отменить правку')),
+                PopupMenuItem(value: 'redo', child: Text('Вернуть правку')),
+              ],
+            ),
+            IconButton(
+              tooltip: 'Сохранить',
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.check),
+            ),
+          ] else ...[
+            IconButton(
+              tooltip: 'Отменить правку',
+              onPressed: _saving ? null : _editor.undo,
+              icon: const Icon(Icons.undo),
+            ),
+            IconButton(
+              tooltip: 'Вернуть правку',
+              onPressed: _saving ? null : _editor.redo,
+              icon: const Icon(Icons.redo),
+            ),
+            TextButton(
+              onPressed: _saving ? null : _save,
+              child: Text(_saving ? 'Сохраняем…' : 'Сохранить'),
+            ),
+          ],
         ],
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            if (_error != null)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 80),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+        child: LayoutBuilder(
+          builder: (context, constraints) => Column(
+            children: [
+              if (_error != null)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: (constraints.maxHeight * .3).clamp(0.0, 80.0),
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if (widget.teacher)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _saving ? null : _metadata,
-                  icon: const Icon(Icons.edit_note),
-                  label: const Text('Название, перевод и заметки'),
+              if (!widget.translationOnly && constraints.maxHeight >= 120)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _saving ? null : _metadata,
+                    icon: const Icon(Icons.edit_note),
+                    label: Text(
+                      widget.teacher
+                          ? 'Название, перевод и заметки'
+                          : 'Перевод и заметки',
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: q.QuillEditor.basic(
+                  controller: _editor,
+                  focusNode: _editorFocus,
+                  config: q.QuillEditorConfig(
+                    textSpanBuilder:
+                        (context, node, offset, text, style, recognizer) =>
+                            TextSpan(
+                              text: text,
+                              recognizer: recognizer,
+                              style: (style ?? const TextStyle()).copyWith(
+                                color: readableTextColor(
+                                  style?.color ??
+                                      Theme.of(context).colorScheme.onSurface,
+                                  style?.backgroundColor ??
+                                      Theme.of(context).colorScheme.surface,
+                                ),
+                              ),
+                            ),
+                    contextMenuBuilder: (context, state) {
+                      _selectionState = state;
+                      return _toolbar(context, state);
+                    },
+                    padding: const EdgeInsets.all(20),
+                    placeholder: 'Текст песни…',
+                    autoFocus: false,
+                  ),
                 ),
               ),
-            _toolbar(),
-            Expanded(
-              child: q.QuillEditor.basic(
-                controller: _editor,
-                config: const q.QuillEditorConfig(
-                  padding: EdgeInsets.all(20),
-                  placeholder: 'Текст песни…',
-                  autoFocus: false,
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
@@ -450,8 +616,10 @@ class _SongEditorPageState extends State<SongEditorPage> {
 
   @override
   void dispose() {
+    _editorFocus.dispose();
     _editor.dispose();
     _title.dispose();
+    _author.dispose();
     _notes.dispose();
     _translation.dispose();
     super.dispose();
@@ -460,9 +628,15 @@ class _SongEditorPageState extends State<SongEditorPage> {
 
 /// Owns its controllers: closing/cancelling needs no delayed disposal workaround.
 class SongColorDialog extends StatefulWidget {
-  const SongColorDialog({super.key, required this.marker, this.initial});
+  const SongColorDialog({
+    super.key,
+    required this.marker,
+    this.initial,
+    this.bottomSheet = false,
+  });
   final bool marker;
   final String? initial;
+  final bool bottomSheet;
   @override
   State<SongColorDialog> createState() => _SongColorDialogState();
 }
@@ -473,6 +647,7 @@ class _SongColorDialogState extends State<SongColorDialog> {
   );
   final _rgb = List.generate(3, (_) => TextEditingController());
   bool _rgbChanged = false;
+  bool _custom = false;
   String? _error;
   @override
   void initState() {
@@ -527,105 +702,130 @@ class _SongColorDialogState extends State<SongColorDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.marker ? 'Цвет маркера' : 'Цвет букв'),
-    insetPadding: const EdgeInsets.all(12),
-    scrollable: true,
-    content: Column(
+  Widget build(BuildContext context) {
+    final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
+        Column(
           children: [
-            for (final color
-                in widget.marker
-                    ? [
-                        '#fff176',
-                        '#a5d6a7',
-                        '#90caf9',
-                        '#f8bbd0',
-                        '#ce93d8',
-                        '#ffcc80',
-                        '#80cbc4',
-                        '#e6ee9c',
-                      ]
-                    : [
-                        '#c62828',
-                        '#1565c0',
-                        '#2e7d32',
-                        '#7b1fa2',
-                        '#d84315',
-                        '#00796b',
-                        '#ad1457',
-                        '#3949ab',
-                        '#795548',
-                        '#616161',
-                      ])
-              IconButton(
-                tooltip: 'Выбрать цвет $color',
-                onPressed: () => Navigator.pop(context, color),
-                icon: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Color(
-                      0xff000000 | int.parse(color.substring(1), radix: 16),
+            for (var row = 0; row < 3; row++)
+              Row(
+                children: [
+                  for (final entry
+                      in (widget.marker ? markerColorChoices : textColorChoices)
+                          .entries
+                          .skip(row * 4)
+                          .take(4))
+                    Expanded(
+                      child: IconButton(
+                        tooltip: 'Выбрать цвет ${entry.key}',
+                        onPressed: () => Navigator.pop(context, entry.value),
+                        icon: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: widget.marker
+                                ? hexColor(entry.value)
+                                : readableTextColor(
+                                    hexColor(entry.value),
+                                    Theme.of(context).colorScheme.surface,
+                                  ),
+                          ),
+                          child: const SizedBox(width: 28, height: 28),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+        ExpansionTile(
+          title: const Text('Свой цвет'),
+          onExpansionChanged: (value) => setState(() => _custom = value),
+          children: [
+            const SizedBox(height: 12),
+            TextField(
+              controller: _hex,
+              onChanged: _hexChanged,
+              maxLength: 7,
+              autocorrect: false,
+              decoration: const InputDecoration(labelText: 'HEX: #RRGGBB'),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  SizedBox(
+                    width: 68,
+                    child: TextField(
+                      controller: _rgb[i],
+                      onChanged: _rgbEdit,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      maxLength: 3,
+                      decoration: InputDecoration(
+                        labelText: ['R', 'G', 'B'][i],
+                        counterText: '',
+                      ),
                     ),
                   ),
-                  child: const SizedBox(width: 28, height: 28),
-                ),
+              ],
+            ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
           ],
         ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _hex,
-          onChanged: _hexChanged,
-          maxLength: 7,
-          autocorrect: false,
-          decoration: const InputDecoration(labelText: 'HEX: #RRGGBB'),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (var i = 0; i < 3; i++)
-              SizedBox(
-                width: 68,
-                child: TextField(
-                  controller: _rgb[i],
-                  onChanged: _rgbEdit,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  maxLength: 3,
-                  decoration: InputDecoration(
-                    labelText: ['R', 'G', 'B'][i],
-                    counterText: '',
-                  ),
-                ),
-              ),
-          ],
-        ),
-        if (_error != null)
-          Text(
-            _error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
       ],
-    ),
-    actions: [
+    );
+    final actions = <Widget>[
       TextButton(
         onPressed: () => Navigator.pop(context, 'clear'),
-        child: const Text('Обычный'),
+        child: Text(widget.marker ? 'Без маркера' : 'Обычный цвет'),
       ),
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: const Text('Отмена'),
       ),
-      TextButton(onPressed: _apply, child: const Text('Применить')),
-    ],
-  );
+      if (_custom)
+        TextButton(onPressed: _apply, child: const Text('Применить')),
+    ];
+    final title = Text(widget.marker ? 'Цвет маркера' : 'Цвет букв');
+    if (widget.bottomSheet) {
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                title,
+                const SizedBox(height: 12),
+                content,
+                Wrap(alignment: WrapAlignment.end, children: actions),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return AlertDialog(
+      title: title,
+      insetPadding: const EdgeInsets.all(12),
+      scrollable: true,
+      content: content,
+      actions: actions,
+    );
+  }
+
   @override
   void dispose() {
     _hex.dispose();

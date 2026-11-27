@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 async function fixture(readOnly=false) {
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'songs-api-'));
-  const app=createApp({directory,teacherKey:'teacher',signingKey:'test-signing-secret',baseUrl:'http://localhost',readOnly,maxUpload:32});
+  const app=createApp({directory,teacherKey:'teacher',signingKey:'test-signing-secret',baseUrl:'http://localhost',readOnly,maxUpload:32,rateLimits:false});
   for(const [id,key] of [['a','pupil-a'],['b','pupil-b']])app.store.db.prepare('INSERT INTO folders(id,name,key) VALUES(?,?,?)').run(id,id,key);
   app.store.transaction(()=>app.store.saveFile('a','song.mp3',app.store.putBytes(Buffer.from('0123456789'))));
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
@@ -73,7 +73,7 @@ test('atomic song edits roll back on invalid rename and preserve pupil keys and 
   }finally{await app.close();}
 });
 
-test('direct shared memberships expose only own and assigned groups; legacy links stay scoped',async()=>{
+test('direct shared memberships expose only own and assigned groups; legacy group links require personal access',async()=>{
   const app=await fixture();
   try {
     for(const id of ['g','h'])app.store.db.prepare('INSERT INTO folders(id,name,key) VALUES(?,?,?)').run(id,id,'key-'+id);
@@ -84,7 +84,8 @@ test('direct shared memberships expose only own and assigned groups; legacy link
     assert.equal(a.ownId,'a');assert.deepEqual(a.students.map(s=>s.id),['a','g','h']);
     for(const row of a.students){assert.equal(row.key,undefined);assert.equal(row.members,undefined);}
     assert.deepEqual((await app.request('library',{},'pupil-a')).data.students.map(s=>s.id),['a']);
-    assert.deepEqual((await app.request('library',{includeSpaces:true},'key-g')).data.students.map(s=>s.id),['g']);
+    const groupLink=await app.request('library',{includeSpaces:true},'key-g');
+    assert.equal(groupLink.status,403);assert.equal(groupLink.data.code,'PERSONAL_ACCESS_REQUIRED');assert.equal(groupLink.data.spaceId,'g');
     assert.equal((await app.request('saveMeta',{folder:'g',song:'x',patch:{notes:'bad'}},'key-g')).status,403);
     assert.deepEqual((await app.request('library',{includeSpaces:true},'pupil-b')).data.students.map(s=>s.id),['b','g']);
     const media=await app.request('url',{folder:'g',name:'shared.mp3'},'pupil-a');
@@ -207,7 +208,13 @@ test('metadata patches preserve concurrent fields, copy omits impulse, renames p
     await app.request('renameStudent',{folder:'a',newName:'new name'});
     assert.equal(app.store.folder('a').key,'pupil-a');
     assert.equal((await app.request('saveMeta',{folder:'a',song:'__proto__',patch:{notes:'bad'}})).status,400);
-    await app.request('deleteStudent',{folder:'a'});assert.equal((await app.request('library',{},'pupil-a')).status,403);
+    assert.equal((await app.request('deleteStudent',{folder:'a',confirmName:'new name'})).status,409);
+    await app.request('archiveStudent',{folder:'a'});
+    assert.equal((await app.request('deleteStudent',{folder:'a',confirmName:'wrong'})).status,400);
+    assert.equal((await app.request('deleteStudent',{folder:'a',confirmName:'new name'},'pupil-b')).status,403);
+    assert.equal((await app.request('deleteStudent',{folder:'a',confirmName:'new name'})).status,200);
+    assert.equal((await app.request('library',{},'pupil-a')).status,403);
+    assert(fs.existsSync(app.store.blobPath(hash)),'Deleting the archived space must retain materials for backups');
   } finally {await app.close();}
 });
 test('staging prevents ALL mutations and upload tickets but permits reads',async()=>{

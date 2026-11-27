@@ -78,7 +78,7 @@ http.Response _json(Object value) => http.Response(
 
 Future<void> _switch(WidgetTester tester, String id) async {
   final field = tester.widget<DropdownButtonFormField<String>>(
-    find.byType(DropdownButtonFormField<String>),
+    find.byType(DropdownButtonFormField<String>).first,
   );
   field.onChanged!(id);
   await tester.pumpAndSettle();
@@ -155,7 +155,7 @@ void main() {
       expect(find.text('Чужой ученик'), findsNothing);
       expect(
         tester.widget<Text>(find.text('Personal song')).style?.fontSize,
-        19,
+        15,
       );
     },
   );

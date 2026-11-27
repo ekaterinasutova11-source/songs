@@ -6,12 +6,29 @@ const primary = 'https://primary.invalid/api';
 const source = (await fs.readFile(new URL('../api.js', import.meta.url), 'utf8'))
   .replace(/import \{ FUNCTION_URL, GOOGLE_RESERVE_URL \} from '\.\/config\.js(?:\?[^']+)?';/,
     `const FUNCTION_URL = ${JSON.stringify(primary)}, GOOGLE_RESERVE_URL = ${JSON.stringify(google)};`)
-  .replace("from './reserve.js?v=reserve1'", `from '${new URL('../reserve.js', import.meta.url).href}'`);
+  .replace("from './reserve.js?v=reserve1'", `from '${new URL('../reserve.js', import.meta.url).href}'`)
+  .replace("from './service-url.js?v=domain1'", `from '${new URL('../service-url.js', import.meta.url).href}'`);
 let sequence = 0;
 async function api() {
   return import('data:text/javascript;base64,' + Buffer.from(source + `\n// instance ${sequence++}`).toString('base64'));
 }
 const response = (status, body) => ({ok: status < 400, status, json: async () => body});
+
+test('domain client keeps signed media, render and upload responses on its own origin',async()=>{
+  const oldFetch=globalThis.fetch,oldLocation=globalThis.location;
+  globalThis.location={hostname:'sadzvuka.ru',origin:'https://sadzvuka.ru',search:''};
+  globalThis.fetch=async(_url,options)=>{
+    const action=JSON.parse(options.body).action;
+    return response(200,{href:`https://135.106.183.211/${action==='url'?'media':action==='uploadUrl'?'upload':'rendered'}?token=a%2Fb.C%3D`});
+  };
+  try{
+    const client=await api();client.setKey('synthetic-key');
+    for(const action of ['url','uploadUrl','renderAudio']){
+      const value=await client.call(action);
+      assert(value.href.startsWith('https://sadzvuka.ru/'));assert(value.href.endsWith('?token=a%2Fb.C%3D'));
+    }
+  }finally{globalThis.fetch=oldFetch;globalThis.location=oldLocation;}
+});
 
 test('cold library has time to finish while file requests keep a shorter timeout', async () => {
   const oldFetch = globalThis.fetch, oldLocation = globalThis.location, oldTimeout = AbortSignal.timeout;

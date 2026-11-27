@@ -1,0 +1,15 @@
+/* Three interface families. User-selectable lyric faces remain untouched. */
+:root{--font-ui:'Manrope',sans-serif;--font-title:'Lora',serif;--font-brand:'Cormorant Garamond',serif}
+body{font-family:var(--font-ui)}
+button,input,select,textarea,summary{font-family:var(--font-ui)}
+button.lyric-line,button.lyric-timed{font-family:inherit}
+h1{font-family:var(--font-title);font-weight:500;line-height:1.2;letter-spacing:-.015em;font-size:clamp(32px,4.5vw,46px)}
+h2,h3{font-family:var(--font-ui)}
+.song h2,.student-name,.song-index-title,.song-breadcrumb>h1{font-family:var(--font-title);font-weight:500}
+.song-index-title{font-size:17px;line-height:1.45}
+.studio-brand{font-family:var(--font-brand)}
+.studio-brand span,.student-mark,.standalone-title strong{font-family:var(--font-ui)}
+.page-phrase{font-family:var(--font-ui);font-size:15px;line-height:1.6;font-style:normal;letter-spacing:normal}
+:root #player .p-title{font-family:var(--font-title);font-weight:500}
+.account-card code,.account-card pre,.recovery-codes,.mfa-secret{font-family:var(--font-ui);font-variant-numeric:tabular-nums}
+@media(max-width:700px){.student-name{font-size:18px}.song-index-title{font-size:16px}}

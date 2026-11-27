@@ -1,0 +1,8 @@
+# Ubuntu 24.04 userns compatibility profile; applies only to this executable.
+# https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions
+abi <abi/4.0>,
+include <tunables/global>
+
+profile songs-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}

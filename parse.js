@@ -2,6 +2,7 @@
 
 export const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus|webm)$/i;
 export const LYRICS_EXT = /\.txt$/i;
+export const PDF_EXT = /\.pdf$/i;
 
 // Ищем последний знак «+» или «-», стоящий вне скобок и отделённый от слов
 // (после него — конец строки, пробел или скобка). Так «Aerials + (-3)»
@@ -81,7 +82,15 @@ function capitals(s) {
 export function groupSongs(items) {
   const songs = new Map();
   const lyrics = new Map();
+  const documents = new Map();
   for (const it of items) {
+    if (PDF_EXT.test(it.name)) {
+      const title = parseFileName(it.name).title, key = songKey(title);
+      if (!documents.has(key)) documents.set(key, []);
+      documents.get(key).push(it);
+      if (!songs.has(key)) songs.set(key, {key, title, variants:[], modified:it.modified || ''});
+      continue;
+    }
     if (LYRICS_EXT.test(it.name)) {
       const title = it.name.replace(LYRICS_EXT, '').trim();
       lyrics.set(songKey(title), it);
@@ -101,6 +110,7 @@ export function groupSongs(items) {
     if (!songs.has(key)) songs.set(key, { key, title: file.name.replace(LYRICS_EXT, '').trim(), variants: [], modified: file.modified || '' });
   }
   for (const song of songs.values()) {
+    song.pdfs = documents.get(song.key) || [];
     song.lyrics = lyrics.get(song.key) || null;
     song.variants.sort((a, b) =>
       KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
